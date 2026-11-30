@@ -175,3 +175,124 @@ No processing was run this session (letting the laptop cool down).
   the comment in `baseline/pyproject.toml` were corrected too.
 - Lesson: when a check passes "for an unclear reason", look for a second copy of the thing
   being checked.
+
+## 2026-11-30: Phase 1 started: our own RF-DETR + ByteTrack pipeline vs the YOLO baseline
+
+### What we built
+- **`src/soccer_analysis/`**, built in stages from the start. Each stage saves files into
+  `outputs/runs/<clip>/<run-name>/`, and the next stage reads only those files:
+  1. `detect.py`: RF-DETR (pretrained COCO, Apache-2.0 sizes only), keeping `person` +
+     `sports ball`, saving every box with confidence ≥ 0.1 → `detections.parquet`,
+     `frames.parquet`, `detect.json`.
+  2. `track.py`: ByteTrack from Roboflow's `trackers` on the saved person boxes →
+     `tracks.parquet`, `track.json`.
+  3. `render.py`: annotated H.264 video drawn **only from the saved files**; plus
+     `side_by_side()`.
+  - `tables.py` (file formats), `video.py` (OpenCV reading + ffmpeg H.264 pipe), `stats.py`
+    (label-free metrics).
+- **Parquet vs JSON:** detections and tracks are long tables (one row per box; a full match
+  would be ~3.4M rows). Parquet is columnar, typed and compressed: 500 frames came to
+  212–504 KB, and files load in milliseconds with polars. Small run metadata (model,
+  thresholds, timing) goes in human-readable JSON manifests.
+- **Scripts:** `run_pipeline.py` (run any subset of stages), `compare_runs.py` (table +
+  side-by-side), `export_yolo_detections.py` (YOLO baseline detections in our format; runs
+  in the baseline environment and imports only `soccer_analysis.tables`), and
+  `_baseline_env.py` (shared "re-launch in baseline env" helper, now also used by
+  `run_baseline.py`).
+- Added `polars` (MIT), plus `numpy` and `opencv-python` as direct dependencies of the main
+  env. Declared `polars` in the baseline env too (it was already there via Ultralytics; same
+  version).
+
+### Fair-comparison setup
+- The YOLO detections go through **our** tracker and renderer, so the comparison only
+  differs in the detector.
+- Each detector runs at its own default threshold (YOLO 0.25, RF-DETR 0.5; confidence scores
+  aren't comparable between models), and the tracker uses the same value.
+- Detection only, one model at a time, a 3-minute cool-down before each RF-DETR size;
+  tracking and rendering afterwards.
+
+### Results: `data/clips/2e57b9_0_20s.mp4` (500 frames, 1080p), M2 Air, MPS
+
+| Metric | YOLO baseline | RF-DETR Nano | RF-DETR Medium | RF-DETR Large |
+|---|---|---|---|---|
+| Input size (px) | 1280 | 384 | 576 | 704 |
+| Detection speed, burst / sustained (fps) | 3.9 / 3.9 | 21.9 / 22.2 | 12.1 / 11.7 | 8.3 / 8.3 |
+| Persons per frame (mean, min–max) | 23.1 (22–25) | 16.1 (11–20) | 19.2 (13–22) | 19.5 (14–23) |
+| Frames with ball, at threshold | 76.4% | 19.2% | 38.6% | 40.2% |
+| Frames with ball, conf ≥ 0.3 | 72.8% | 33.2% | 67.4% | 74.6% |
+| Frames with 2+ balls (false positives) | 3.6% | 0% | 0% | 0% |
+| Unique track IDs | 28 | 33 | 27 | 29 |
+| Active tracks per frame | 23.0 | 22.0 | 22.2 | 22.7 |
+| IDs per active track (lower = steadier) | 1.22 | 1.50 | 1.21 | 1.28 |
+| Tracks lasting ≥ 90% of clip | 21 | 15 | 20 | 19 |
+| Probable ID breaks (estimated) | 1 | 4 | 0 | 0 |
+
+Tracking: < 1 s per run; rendering: ~7 s per run (CPU + ffmpeg).
+
+**Eyeballed** (side-by-side frames 100 / 275 / 450):
+- RF-DETR (COCO "person") also tracks **non-players**: sideline staff and people near the bench.
+- It **missed the far goalkeeper** at frame 450.
+- It misses the ball more often at 0.5 (e.g. frame 275).
+- YOLO, which was fine-tuned on soccer, finds players, goalkeeper and ball more reliably, but
+  is 3× slower than Medium.
+- No ID *swaps* were seen in the sampled frames. Swaps can't be measured without labels.
+
+**What it means:**
+- **Speed:** RF-DETR is 2–5.7× faster than YOLO on the Mac, mostly because of the smaller
+  input image.
+- **Players:** pretrained-COCO RF-DETR misses 4–7 players per frame at 0.5. ByteTrack makes
+  up for much of that by keeping tracks alive with low-confidence boxes (22 active tracks for
+  every RF-DETR size).
+- **Ball:** RF-DETR's ball scores are low. A per-class ball threshold of ~0.3
+  (`rfdetr.ClassThresholds`) brings Medium/Large close to YOLO's ball rate.
+- **Recommendation: RF-DETR Medium** for now. It's 3× faster than YOLO, has the steadiest
+  tracks (0 breaks, IDs per track equal to YOLO), and finds nearly as many persons as Large.
+  Large adds a little ball recall for ~30% less speed; Nano misses too many players.
+  Fine-tuning on soccer classes (player / goalkeeper / referee / ball) is what will fix the
+  goalkeeper misses and the non-player detections, and the size choice should be revisited
+  then (Large may be affordable on the RX 7900 XTX).
+
+### What broke (and fixes)
+1. **Wrong labels from RF-DETR** ("bicycle", "surfboard", "tv" on a soccer pitch). The model
+   outputs **COCO category IDs** (1 = person, 37 = sports ball, with gaps up to 90), but
+   `model.class_names` is the 80-name list without gaps, so the lookup shifted every label.
+   Fixed by mapping through `rfdetr.assets.coco_classes.COCO_CLASSES`.
+2. **`AttributeError: partially initialized module 'platform'`** when running a Python
+   one-liner from inside `site-packages/rfdetr/`: its `platform/` subfolder shadowed the
+   standard-library `platform` module. Run from the repo root.
+3. **YOLO looked worse at tracking than it is (my bug).** At first YOLO had 37 IDs and 5
+   probable breaks. Three of those breaks had a 1-frame gap and 1.5–8 px of movement, i.e. the
+   same standing person getting a new ID. Cause: YOLO runs NMS separately per class, so one
+   person sometimes came out as both "player" and "referee" (19 times) or "goalkeeper" and
+   "player" (13 times), in 32/500 frames. Once both were relabelled "person", the tracker
+   flipped between two IDs. RF-DETR had 0 such duplicates (DETR-style set prediction).
+   **Fix:** the tracking stage now removes near-identical person boxes (IoU > 0.7,
+   class-agnostic NMS) before tracking, for every detector. Only tracking + rendering had to be
+   re-run (seconds, no GPU), which is the point of the staged design. After the fix: YOLO 28
+   IDs and 1 break.
+   (`persons per frame` for YOLO is still counted before de-duplication, which inflates its
+   mean by ~0.06.)
+
+### Thermal note
+- No throttling was visible this time: all four runs had the same burst and sustained speed.
+- YOLO held **3.9 fps** for all 500 frames (129 s), while Phase 0's PLAYER_DETECTION run
+  dropped to 1.69 fps sustained.
+- Differences: Phase 0 also drew boxes and wrote video inside the same loop (extra CPU heat
+  and work), and today each run started after a cool-down.
+- Possibly room temperature too. The cause isn't proven, so Phase 0's sustained numbers
+  shouldn't be compared directly with today's.
+
+### Pitch keypoints (research only)
+See `docs/pitch-keypoints.md`.
+- Short version: license-clean options exist. RF-DETR's own Apache-2.0 keypoint model
+  (`RFDETRKeypointPreview`, already in rfdetr 1.12.1), RF-DETR-Seg line segmentation,
+  MMPose/HRNet, and classical OpenCV line fitting + frame-to-frame homography propagation.
+- Most published soccer-calibration models are GPL or trained on data without a usable
+  license.
+- **Veo doesn't let coaches download the panoramic view**, only follow-cam.
+- SoccerTrack v2 has calibration data, but it's **CC BY 4.0, which isn't on our allowed
+  list yet**.
+
+### Open decisions for the owner
+- Allow **CC BY 4.0** for training data (needed for SoccerTrack v2)?
+- Use a **lower ball threshold (~0.3)** for RF-DETR in the pipeline defaults?

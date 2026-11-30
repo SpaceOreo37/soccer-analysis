@@ -14,7 +14,8 @@ machine → Next.js frontend on Vercel.
 
 Repo: https://github.com/SpaceOreo37/soccer-analysis (branch `main`).
 
-**Current phase: Phase 0 (setup + working baseline), complete.** See the roadmap below and
+**Current phase: Phase 1 (in progress).** Our own RF-DETR + ByteTrack pipeline exists in
+`src/` and has been compared to the YOLO baseline (2026-11-30). See the roadmap below and
 `docs/devlog.md` for history.
 
 ## How to work with the owner
@@ -67,17 +68,28 @@ only for re-running the YOLO comparison. You don't need to activate it:
 ## Layout
 ```
 LICENSE                Apache-2.0
-pyproject.toml, uv.lock  main environment (src/): rfdetr, trackers, supervision>=0.31
-src/soccer_analysis/   our own pipeline package (Phase 1+; empty so far), permissive deps only
+pyproject.toml, uv.lock  main environment (src/): rfdetr, trackers, supervision>=0.31, polars
+src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license deps only)
+  tables.py            stage file formats (Parquet tables + JSON manifests); numpy+polars only
+  video.py             frame reading (OpenCV, BGR) + H.264 writing (ffmpeg pipe)
+  detect.py            stage 1: RF-DETR detection (person + sports ball)
+  track.py             stage 2: ByteTrack (trackers) on saved person detections
+  render.py            stage 3: annotated video from saved files; side_by_side()
+  stats.py             label-free metrics (persons/frame, ball rate, track fragmentation, ID breaks)
 baseline/              pyproject.toml + uv.lock for the separate YOLO baseline environment
 scripts/               runnable entry points
+  run_pipeline.py      OUR pipeline on a video, stage by stage (main env)
+  compare_runs.py      metrics table + side-by-side video from saved run folders (main env)
+  export_yolo_detections.py  YOLO baseline detections -> our stage-file format (baseline env)
+  _baseline_env.py     helper: re-launch a script in third_party/baseline-venv
   setup_baseline.sh    clone roboflow/sports (pinned), build third_party/baseline-venv, download models+videos
   run_baseline.py      run their soccer example headless (auto-switches to the baseline env), time it,
                        save H.264 video + timings
   trim_clip.sh         cut a short clip with ffmpeg (frame-accurate re-encode)
-docs/                  devlog.md, licensing.md
+docs/                  devlog.md, licensing.md, pitch-keypoints.md (research: AGPL-free pitch landmarks)
 data/                  local inputs (gitignored), e.g. data/clips/2e57b9_0_20s.mp4, 2e57b9_0_4s.mp4
-outputs/               pipeline outputs (gitignored): videos + timings.jsonl
+outputs/               pipeline outputs (gitignored): timings.jsonl (Phase 0 baseline),
+                       runs/<clip>/<run-name>/ (our stage files), runs/<clip>/comparison.md
 third_party/           gitignored, never committed:
   sports/              roboflow/sports clone (never edited)
   baseline-venv/       the YOLO baseline environment
@@ -115,6 +127,45 @@ Full reasoning is in `docs/licensing.md`.
 - **Production detector: RF-DETR**, Apache-2.0 sizes only (Nano–Large; not the PML-1.0 sizes
   such as XL/2XL). **Production tracker: Roboflow's `trackers` package** (Apache-2.0).
 - Training data must permit training and releasing the trained weights.
+
+## Our pipeline (Phase 1): RF-DETR + ByteTrack, in stages
+Main environment, `--device mps` on the Mac. Each stage reads the previous stage's saved files,
+so later stages can be re-run without re-detecting.
+```bash
+uv run python scripts/run_pipeline.py --source data/clips/2e57b9_0_20s.mp4 --size medium        # all stages
+uv run python scripts/run_pipeline.py --source data/clips/2e57b9_0_20s.mp4 --size medium --stages track,render
+uv run python scripts/export_yolo_detections.py --source data/clips/2e57b9_0_20s.mp4             # YOLO, baseline env
+uv run python scripts/run_pipeline.py --source data/clips/2e57b9_0_20s.mp4 --run-name yolo-baseline --stages track,render
+uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,rfdetr-nano,rfdetr-medium,rfdetr-large} \
+    --side-by-side yolo-baseline rfdetr-medium
+```
+- Run folder `outputs/runs/<clip>/<run-name>/`: `detect.json` (manifest: video, model,
+  thresholds, timing), `frames.parquet` (one row per frame), `detections.parquet` (one row per
+  box ≥0.1 conf: frame, x1..y2, confidence, `label` person|ball, `source_class`),
+  `track.json` + `tracks.parquet` (frame, track_id, box), `annotated.mp4`.
+- **Parquet for tables** (long, typed, compressed, fast to filter with polars, ~3.4M rows for a
+  full match); **JSON for manifests** (small, human-readable).
+- Detection saves boxes down to **0.1** so ByteTrack's second (low-confidence) matching pass
+  can use them. Each detector is judged at its own default **operating threshold**: RF-DETR 0.5,
+  YOLO 0.25 (confidence scores aren't comparable between models). The tracker uses the same
+  value for `track_activation_threshold` / `high_conf_det_threshold`.
+- The YOLO baseline comparison: `export_yolo_detections.py` writes YOLO detections in the same
+  format (it runs in the baseline env and imports only `soccer_analysis.tables`), and then
+  **our** tracker and renderer run on them, so the comparison only differs in the detector.
+- Only persons are tracked; the ball is drawn from raw detections (ball tracking comes later).
+- The tracking stage first removes near-identical person boxes (class-agnostic NMS,
+  IoU > 0.7). YOLO's per-class NMS can output one person as both "player" and "referee"; after
+  relabelling to "person" that made the tracker flip IDs (32/500 frames). RF-DETR has no
+  such duplicates.
+- **Results so far (20 s clip, M2 Air):** RF-DETR Nano / Medium / Large detect at
+  22 / 11.7 / 8.3 fps vs YOLO 3.9 fps. Medium tracks as steadily as YOLO (27 vs 28 IDs, 0 vs 1
+  probable breaks). Pretrained COCO RF-DETR finds fewer players (19 vs 23 per frame), misses
+  the far goalkeeper, also tracks sideline staff, and needs a ~0.3 ball threshold to approach
+  YOLO's ball rate. **Current pick: RF-DETR Medium**; revisit after fine-tuning on soccer
+  classes. Full table: `docs/devlog.md` (2026-11-30) / `outputs/runs/2e57b9_0_20s/comparison.md`.
+- RF-DETR weights download to `~/.roboflow/models/` (outside the repo; ~370–420 MB each).
+- Benchmarks on the fanless Mac: use ≥300 frames, run detection for each model with a cool-down
+  in between, and track/render afterwards (see devlog 2026-11-30).
 
 ## Running the Phase 0 baseline
 ```bash
@@ -163,6 +214,12 @@ takes ~3 min on a warm Mac).)
 - Ultralytics respects `.to('mps')` on the model, so `--device mps` does reach the GPU.
 - The first `RADAR`/`TEAM_CLASSIFICATION` run downloads SigLIP from Hugging Face (~800 MB,
   cached in `~/.cache/huggingface`).
+- **RF-DETR class IDs are COCO category IDs** (1 = person, 37 = sports ball, with gaps up to
+  90), not indexes into the 80-name `model.class_names` list. Using that list shifts every
+  label (person → "bicycle"). Use `rfdetr.assets.coco_classes.COCO_CLASSES` (dict).
+- RF-DETR expects **RGB**; OpenCV frames are **BGR**. Convert before `predict()`.
+- Don't run Python from inside `site-packages/rfdetr/`: its `platform/` subfolder shadows the
+  standard-library `platform` module and imports crash.
 
 ### Baseline speed (M2 Air, MPS, 1080p, 20 s / 500-frame clip)
 See `docs/devlog.md` (2026-11-25) for details. **Sustained** (500-frame runs):
@@ -182,13 +239,12 @@ belong on the Windows/AMD PC.
   - **Check SoccerTrack v2's license** (data CC BY 4.0, plus the extra terms you accept to
     download it from Hugging Face). Confirm we're allowed to **train models on it and release
     the trained weights**.
-  - **Build our own baseline in `src/`:** RF-DETR (pretrained, no training yet) plus a tracker
-    from the `trackers` package. Run it on the same 20-second clip
-    (`data/clips/2e57b9_0_20s.mp4`) and **compare quality and speed to the YOLO baseline**
-    (timings in `docs/devlog.md`; benchmark ≥300 frames because of thermal throttling).
-    `rfdetr` 1.12.1 and `trackers` 2.7.0 are already installed in the main `.venv`. (The
-    supervision version conflict was solved on 2026-11-25 by moving the YOLO baseline to its
-    own environment.)
+  - ✅ **Build our own baseline in `src/`** (done 2026-11-30): RF-DETR (pretrained COCO) +
+    ByteTrack from `trackers`, in stages with Parquet/JSON files, compared to YOLO on the
+    20-second clip (table in the devlog; current pick: Medium). Pitch-keypoint options
+    researched in `docs/pitch-keypoints.md` (nothing built).
+    Possible next steps: per-class ball threshold ~0.3 (`rfdetr.ClassThresholds`), filter
+    out non-players (pitch mask / team classification), fine-tune RF-DETR on soccer classes.
   - Test the pipeline on **SoccerTrack v2** (amateur, full-pitch, labeled data on Hugging
     Face). Write an **evaluation script** that compares our output to the ground-truth labels.
   - Set up the **Windows/AMD PC** (AMD ROCm PyTorch wheels instead of PyPI torch) and time a
