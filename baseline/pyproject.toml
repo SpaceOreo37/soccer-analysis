@@ -17,6 +17,7 @@ dependencies = [
     "sports @ git+https://github.com/roboflow/sports.git@21a7d2b2ce77b047fac93527aed6dd08c69d85f3",
     "ultralytics",
     "gdown",
+    "polars",  # stage files written by scripts/export_yolo_detections.py (MIT)
     # The example breaks on newer supervision:
     #   >=0.28: Detections.merge() of all-empty detections returns tracker_id=None -> crash on frame 1
     #   >=0.31: sv.ByteTrack removed (moved to the separate `trackers` package)

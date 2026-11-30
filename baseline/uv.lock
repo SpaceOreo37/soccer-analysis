@@ -1164,6 +1164,7 @@ version = "0.0.0"
 source = { virtual = "." }
 dependencies = [
     { name = "gdown" },
+    { name = "polars" },
     { name = "sports" },
     { name = "supervision" },
     { name = "ultralytics" },
@@ -1172,6 +1173,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "gdown" },
+    { name = "polars" },
     { name = "sports", git = "https://github.com/roboflow/sports.git?rev=21a7d2b2ce77b047fac93527aed6dd08c69d85f3" },
     { name = "supervision", specifier = ">=0.26,<0.28" },
     { name = "ultralytics" },

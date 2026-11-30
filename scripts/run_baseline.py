@@ -20,29 +20,13 @@ Example:
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-BASELINE_VENV = REPO_ROOT / "third_party" / "baseline-venv"
+from _baseline_env import REPO_ROOT, ensure_baseline_env  # scripts/ is on sys.path for scripts in it
 
-
-def ensure_baseline_env() -> None:
-    """Re-run this script with the baseline environment's Python if we aren't already in it."""
-    if Path(sys.prefix).resolve() == BASELINE_VENV.resolve():
-        return
-    python = BASELINE_VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    if not python.exists():
-        sys.exit(f"Baseline environment not found at {BASELINE_VENV}. Run scripts/setup_baseline.sh first.")
-    args = [str(python), str(Path(__file__).resolve()), *sys.argv[1:]]
-    if os.name == "nt":
-        sys.exit(subprocess.call(args))  # Windows has no real exec(); run as a child and pass the exit code through
-    os.execv(str(python), args)  # replace this process with the baseline Python
-
-
-ensure_baseline_env()
+ensure_baseline_env(__file__)
 
 # Imports below come from the baseline environment.
 import argparse  # noqa: E402
