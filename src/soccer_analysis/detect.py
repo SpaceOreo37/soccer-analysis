@@ -1,0 +1,116 @@
+"""Stage 1: detection with RF-DETR (pretrained COCO weights, Apache-2.0 sizes only).
+
+Input:  a video.
+Output: <run_dir>/detect.json, frames.parquet, detections.parquet (see tables.py).
+
+Only two COCO classes are kept: "person" (players, referees, coaches... the COCO model can't
+tell them apart) and "sports ball". Everything else is dropped.
+"""
+
+from __future__ import annotations
+
+import platform
+import time
+from datetime import datetime
+from importlib.metadata import version
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from soccer_analysis.tables import DetectionWriter, timing_summary, write_json
+from soccer_analysis.video import iter_frames, video_info
+
+# Only the core-package sizes, which are Apache-2.0 (XL/2XL ship separately in `rfdetr_plus`
+# under Roboflow's PML-1.0 license, which our licensing rules don't allow).
+RFDETR_SIZES = {
+    "nano": "RFDETRNano",      # 384 px input
+    "small": "RFDETRSmall",    # 512 px
+    "medium": "RFDETRMedium",  # 576 px
+    "large": "RFDETRLarge",    # 704 px
+}
+
+# RF-DETR's pretrained models output *COCO category IDs* (1..90, with gaps), NOT indexes into
+# the 80-name `model.class_names` list. Looking IDs up in that list shifts every label
+# (person -> "bicycle", sports ball -> "surfboard"). Use rfdetr's COCO_CLASSES dict instead.
+COCO_PERSON = 1
+COCO_SPORTS_BALL = 37
+KEEP = {COCO_PERSON: "person", COCO_SPORTS_BALL: "ball"}
+
+# Save low-confidence boxes too: ByteTrack's second matching stage uses them to keep tracks
+# alive through occlusions. Later stages apply their own (higher) thresholds.
+SAVE_THRESHOLD = 0.1
+# RF-DETR's own default threshold in predict(); used by later stages as the "operating point".
+OPERATING_THRESHOLD = 0.5
+
+
+def run_detection(
+    video: Path,
+    run_dir: Path,
+    size: str = "medium",
+    device: str = "mps",
+    save_threshold: float = SAVE_THRESHOLD,
+    max_frames: int | None = None,
+) -> Path:
+    import rfdetr  # heavy import (torch); keep it inside the function
+    import torch
+    from rfdetr.assets.coco_classes import COCO_CLASSES
+
+    if size not in RFDETR_SIZES:
+        raise ValueError(f"size must be one of {sorted(RFDETR_SIZES)}, got {size!r}")
+    if device == "mps" and not torch.backends.mps.is_available():
+        raise RuntimeError("MPS (Apple GPU) not available; use --device cpu")
+
+    info = video_info(video)
+    n_frames = min(info.frames, max_frames) if max_frames else info.frames
+
+    t0 = time.perf_counter()
+    model = getattr(rfdetr, RFDETR_SIZES[size])(device=device)
+    config = model.model_config
+    setup_seconds = time.perf_counter() - t0
+
+    writer = DetectionWriter()
+    t_prev = time.perf_counter()
+    for index, frame in iter_frames(video, max_frames=n_frames):
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)  # OpenCV gives BGR, RF-DETR expects RGB
+        det = model.predict(rgb, threshold=save_threshold, include_source_image=False)
+        keep = np.isin(det.class_id, list(KEEP))
+        det = det[keep]
+        now = time.perf_counter()
+        writer.add(
+            frame=index,
+            time_ms=(now - t_prev) * 1000.0,  # whole iteration: decode + convert + inference
+            xyxy=det.xyxy,
+            confidence=det.confidence,
+            labels=[KEEP[int(c)] for c in det.class_id],
+            source_classes=[COCO_CLASSES[int(c)] for c in det.class_id],
+        )
+        t_prev = now
+        if index % 50 == 0:
+            print(f"  detect {index}/{n_frames} frames", flush=True)
+
+    writer.write(run_dir)
+    manifest = {
+        "stage": "detect",
+        "run_name": run_dir.name,
+        "created": datetime.now().isoformat(timespec="seconds"),
+        "source_video": str(video),
+        "video": {**info.as_dict(), "frames_processed": len(writer.time_ms)},
+        "detector": {
+            "name": f"rfdetr-{size}",
+            "family": "rfdetr",
+            "size": size,
+            "resolution": config.resolution,
+            "weights": Path(str(config.pretrain_weights)).name,
+            "license": getattr(config, "license", "unknown"),
+            "kept_classes": {"person": "COCO 1 'person'", "ball": "COCO 37 'sports ball'"},
+        },
+        "save_threshold": save_threshold,
+        "operating_threshold": {"person": OPERATING_THRESHOLD, "ball": OPERATING_THRESHOLD},
+        "device": device,
+        "timing": timing_summary(writer.time_ms, setup_seconds),
+        "versions": {p: version(p) for p in ("rfdetr", "torch", "supervision")},
+        "machine": f"{platform.system()} {platform.machine()} {platform.processor()}",
+    }
+    write_json(run_dir / "detect.json", manifest)
+    return run_dir

@@ -7,13 +7,16 @@ readme = "README.md"
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-# Runtime dependencies of src/: permissive licenses ONLY (MIT, BSD, Apache-2.0).
-# See docs/licensing.md. The YOLO learning baseline (AGPL) has its own separate
-# environment defined in baseline/pyproject.toml -- never add ultralytics here.
+# Runtime dependencies of src/: allowed licenses only (permissive; MPL-2.0 unmodified).
+# See the licensing rules in CLAUDE.md / docs/licensing.md. The YOLO learning baseline (AGPL)
+# has its own separate environment in baseline/pyproject.toml -- never add ultralytics here.
 dependencies = [
-    "rfdetr",               # detector (Apache-2.0; use only the Apache-licensed sizes, Nano-Large)
-    "trackers",             # tracker, e.g. ByteTrack (Apache-2.0)
-    "supervision>=0.31",    # MIT; >=0.31 required by trackers
+    "rfdetr",                    # detector (Apache-2.0; use only the Apache-licensed sizes, Nano-Large)
+    "trackers",                  # tracker, e.g. ByteTrack (Apache-2.0)
+    "supervision>=0.31",         # annotators, Detections (MIT); >=0.31 required by trackers
+    "polars>=2.2.0",             # Parquet stage files (MIT)
+    "numpy>=2.5.5",              # BSD-3-Clause
+    "opencv-python>=5.1.0.95",   # video I/O, drawing (Apache-2.0)
 ]
 
 [build-system]
