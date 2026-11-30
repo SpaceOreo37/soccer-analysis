@@ -18,7 +18,8 @@ from soccer_analysis.stats import run_stats
 
 ROWS = [
     ("input_px", "Input size (px)"),
-    ("operating_threshold", "Confidence threshold"),
+    ("operating_threshold", "Person confidence threshold"),
+    ("ball_threshold", "Ball confidence threshold"),
     ("burst_fps", "Detection speed, burst (fps, first 50 frames)"),
     ("sustained_fps", "Detection speed, sustained (fps, 2nd half)"),
     ("persons_per_frame_mean", "Persons per frame (mean)"),

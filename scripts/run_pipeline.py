@@ -22,7 +22,7 @@ import json
 import time
 from pathlib import Path
 
-from soccer_analysis.detect import RFDETR_SIZES, run_detection
+from soccer_analysis.detect import DEFAULT_SIZE, RFDETR_SIZES, run_detection
 from soccer_analysis.render import render_run
 from soccer_analysis.stats import run_stats
 from soccer_analysis.track import run_tracking
@@ -34,7 +34,7 @@ STAGES = ("detect", "track", "render")
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", type=Path, required=True, help="input video")
-    parser.add_argument("--size", choices=sorted(RFDETR_SIZES), default="medium", help="RF-DETR size")
+    parser.add_argument("--size", choices=sorted(RFDETR_SIZES), default=DEFAULT_SIZE, help=f"RF-DETR size (default {DEFAULT_SIZE})")
     parser.add_argument("--device", default="mps", help="mps (Mac GPU), cuda (NVIDIA / AMD ROCm), or cpu")
     parser.add_argument("--run-name", help="default: rfdetr-<size>")
     parser.add_argument("--stages", default=",".join(STAGES), help=f"comma-separated subset of {STAGES}")

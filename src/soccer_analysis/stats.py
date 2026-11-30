@@ -80,6 +80,7 @@ def run_stats(run_dir: Path, extra_ball_threshold: float = 0.3) -> dict[str, Any
         "input_px": detect["detector"].get("resolution") or detect["detector"].get("imgsz"),
         "frames": n,
         "operating_threshold": thr["person"],
+        "ball_threshold": thr["ball"],
         **{k: detect["timing"].get(k) for k in ("setup_seconds", "burst_fps", "sustained_fps", "overall_fps")},
         "persons_per_frame_mean": round(float(persons.mean()), 1),
         "persons_per_frame_min_max": [int(persons.min()), int(persons.max())],

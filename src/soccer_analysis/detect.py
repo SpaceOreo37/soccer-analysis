@@ -29,6 +29,9 @@ RFDETR_SIZES = {
     "medium": "RFDETRMedium",  # 576 px
     "large": "RFDETRLarge",    # 704 px
 }
+# Default size (decided 2026-11-30 after the Phase 1 comparison: 3x YOLO's speed on the Mac,
+# steadiest tracks; revisit after fine-tuning).
+DEFAULT_SIZE = "medium"
 
 # RF-DETR's pretrained models output *COCO category IDs* (1..90, with gaps), NOT indexes into
 # the 80-name `model.class_names` list. Looking IDs up in that list shifts every label
@@ -40,14 +43,16 @@ KEEP = {COCO_PERSON: "person", COCO_SPORTS_BALL: "ball"}
 # Save low-confidence boxes too: ByteTrack's second matching stage uses them to keep tracks
 # alive through occlusions. Later stages apply their own (higher) thresholds.
 SAVE_THRESHOLD = 0.1
-# RF-DETR's own default threshold in predict(); used by later stages as the "operating point".
-OPERATING_THRESHOLD = 0.5
+# Per-class "operating point" used by later stages (tracking, rendering, stats).
+# person: RF-DETR's own predict() default. ball: lower (decided 2026-11-30), because pretrained
+# RF-DETR scores the small ball low: at 0.5 Medium found it in 39% of frames, at 0.3 in 67%.
+OPERATING_THRESHOLD = {"person": 0.5, "ball": 0.3}
 
 
 def run_detection(
     video: Path,
     run_dir: Path,
-    size: str = "medium",
+    size: str = DEFAULT_SIZE,
     device: str = "mps",
     save_threshold: float = SAVE_THRESHOLD,
     max_frames: int | None = None,
@@ -106,7 +111,7 @@ def run_detection(
             "kept_classes": {"person": "COCO 1 'person'", "ball": "COCO 37 'sports ball'"},
         },
         "save_threshold": save_threshold,
-        "operating_threshold": {"person": OPERATING_THRESHOLD, "ball": OPERATING_THRESHOLD},
+        "operating_threshold": dict(OPERATING_THRESHOLD),
         "device": device,
         "timing": timing_summary(writer.time_ms, setup_seconds),
         "versions": {p: version(p) for p in ("rfdetr", "torch", "supervision")},
