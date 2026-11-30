@@ -39,7 +39,7 @@ ship it (see `licensing.md`).
 | Roboflow Universe `football-field-detection` (used for the YOLO pitch model) | **Unclear, don't use.** Couldn't verify the license, and it comes from Bundesliga Kaggle competition footage |
 | SoccerNet calibration / Game State Reconstruction | **Not allowed** (no license, or GPL-3.0; videos need an NDA; broadcast footage) |
 | WorldCup 2014, TS-WorldCup | **Not allowed** (no data license; FIFA broadcast footage) |
-| **SoccerTrack v2** | **Promising, needs an owner decision.** Data is **CC BY 4.0**, which isn't on our allowed list yet; Hugging Face also requires agreeing to extra terms. It **includes calibration**: per match, 65 hand-annotated pitch↔panorama correspondences plus lens data, from a fixed panoramic camera. **Idea:** cut random virtual pan/zoom crops out of the panorama to get unlimited follow-cam-style training images with exact keypoint labels |
+| **SoccerTrack v2** | **Allowed for training** (CC BY 4.0 data approved 2026-11-30, with attribution in `attributions.md`); the extra Hugging Face download terms still need checking. It **includes calibration**: per match, 65 hand-annotated pitch↔panorama correspondences plus lens data, from a fixed panoramic camera. **Idea:** cut random virtual pan/zoom crops out of the panorama to get unlimited follow-cam-style training images with exact keypoint labels |
 
 ## Veo-specific findings
 
@@ -60,11 +60,11 @@ ship it (see `licensing.md`).
    Phase 3), with automatic re-anchoring using line detection + RANSAC. This works on Veo
    footage right away, and every confirmed frame becomes a training label.
 2. In parallel, train **RF-DETR Keypoint** (Apache-2.0) and/or an RF-DETR-Seg line model on our
-   own labels, plus SoccerTrack v2 virtual crops if CC BY 4.0 data is approved. Feed the
+   own labels, plus SoccerTrack v2 virtual crops (CC BY 4.0, credited in `attributions.md`). Feed the
    model's per-keypoint confidence into a weighted RANSAC homography fit.
 
 ## Decisions needed from the owner (later)
 
-- Add **CC BY 4.0** (attribution-only, permissive) to the allowed licenses for **training
-  data**? This decides whether SoccerTrack v2 can be used.
+- ~~Add CC BY 4.0 for training data?~~ Decided 2026-11-30: **yes**, with attribution recorded in
+  `attributions.md`.
 - PnLCalib's CC BY weights trained on SoccerNet: treat as not allowed unless decided otherwise.

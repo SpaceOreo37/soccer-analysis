@@ -27,6 +27,11 @@ Repo: https://github.com/SpaceOreo37/soccer-analysis (branch `main`).
 - The project is **Apache-2.0** (decided 2026-11-25). Follow the licensing rules below.
 - Add a dated entry to `docs/devlog.md` for each work session: what was done, what worked,
   what broke, and numbers.
+- **End-of-task summaries for the owner:** short and in plain language. Put **decisions the
+  owner needs to make at the top**, use **at most ~8 bullets** in total, and leave technical
+  details (tables of numbers, bug write-ups, file lists) to the devlog. Link the devlog entry
+  instead of repeating it. (This is about the final summary; brief "what and why" explanations
+  while working are still wanted.)
 
 ## Machines
 | Machine | Role | PyTorch device | Notes |
@@ -86,7 +91,8 @@ scripts/               runnable entry points
   run_baseline.py      run their soccer example headless (auto-switches to the baseline env), time it,
                        save H.264 video + timings
   trim_clip.sh         cut a short clip with ffmpeg (frame-accurate re-encode)
-docs/                  devlog.md, licensing.md, pitch-keypoints.md (research: AGPL-free pitch landmarks)
+docs/                  devlog.md, licensing.md, attributions.md (CC BY data credits),
+                       pitch-keypoints.md (research: AGPL-free pitch landmarks)
 data/                  local inputs (gitignored), e.g. data/clips/2e57b9_0_20s.mp4, 2e57b9_0_4s.mp4
 outputs/               pipeline outputs (gitignored): timings.jsonl (Phase 0 baseline),
                        runs/<clip>/<run-name>/ (our stage files), runs/<clip>/comparison.md
@@ -126,13 +132,17 @@ Full reasoning is in `docs/licensing.md`.
   Comments and docstrings that merely mention it are allowed.
 - **Production detector: RF-DETR**, Apache-2.0 sizes only (Nano–Large; not the PML-1.0 sizes
   such as XL/2XL). **Production tracker: Roboflow's `trackers` package** (Apache-2.0).
-- Training data must permit training and releasing the trained weights.
+- Training data must permit training and releasing the trained weights. **CC BY 4.0 is
+  allowed for training data** (decided 2026-11-30), with attribution: add an entry to
+  `docs/attributions.md` *before* using the data, and ship that file with any weights trained
+  on it. Training data only. Other CC variants (NC, ND, SA) are not allowed without asking.
 
 ## Our pipeline (Phase 1): RF-DETR + ByteTrack, in stages
 Main environment, `--device mps` on the Mac. Each stage reads the previous stage's saved files,
-so later stages can be re-run without re-detecting.
+so later stages can be re-run without re-detecting. **Defaults (decided 2026-11-30): RF-DETR
+Medium; thresholds person 0.5, ball 0.3** (`DEFAULT_SIZE`, `OPERATING_THRESHOLD` in `detect.py`).
 ```bash
-uv run python scripts/run_pipeline.py --source data/clips/2e57b9_0_20s.mp4 --size medium        # all stages
+uv run python scripts/run_pipeline.py --source data/clips/2e57b9_0_20s.mp4                      # all stages, Medium
 uv run python scripts/run_pipeline.py --source data/clips/2e57b9_0_20s.mp4 --size medium --stages track,render
 uv run python scripts/export_yolo_detections.py --source data/clips/2e57b9_0_20s.mp4             # YOLO, baseline env
 uv run python scripts/run_pipeline.py --source data/clips/2e57b9_0_20s.mp4 --run-name yolo-baseline --stages track,render
@@ -146,7 +156,7 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
 - **Parquet for tables** (long, typed, compressed, fast to filter with polars, ~3.4M rows for a
   full match); **JSON for manifests** (small, human-readable).
 - Detection saves boxes down to **0.1** so ByteTrack's second (low-confidence) matching pass
-  can use them. Each detector is judged at its own default **operating threshold**: RF-DETR 0.5,
+  can use them. Each detector is judged at its own **operating threshold**: RF-DETR person 0.5 / ball 0.3,
   YOLO 0.25 (confidence scores aren't comparable between models). The tracker uses the same
   value for `track_activation_threshold` / `high_conf_det_threshold`.
 - The YOLO baseline comparison: `export_yolo_detections.py` writes YOLO detections in the same
@@ -160,8 +170,8 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
 - **Results so far (20 s clip, M2 Air):** RF-DETR Nano / Medium / Large detect at
   22 / 11.7 / 8.3 fps vs YOLO 3.9 fps. Medium tracks as steadily as YOLO (27 vs 28 IDs, 0 vs 1
   probable breaks). Pretrained COCO RF-DETR finds fewer players (19 vs 23 per frame), misses
-  the far goalkeeper, also tracks sideline staff, and needs a ~0.3 ball threshold to approach
-  YOLO's ball rate. **Current pick: RF-DETR Medium**; revisit after fine-tuning on soccer
+  the far goalkeeper, also tracks sideline staff, and needed a ball threshold of 0.3 to approach
+  YOLO's ball rate (now the default). **Default: RF-DETR Medium**; revisit after fine-tuning on soccer
   classes. Full table: `docs/devlog.md` (2026-11-30) / `outputs/runs/2e57b9_0_20s/comparison.md`.
 - RF-DETR weights download to `~/.roboflow/models/` (outside the repo; ~370–420 MB each).
 - Benchmarks on the fanless Mac: use ≥300 frames, run detection for each model with a cool-down
@@ -236,15 +246,15 @@ belong on the Windows/AMD PC.
 - **Phase 0 — Setup + baseline (done 2026-11-25).** uv env, Roboflow soccer example running on
   MPS, timing, licensing research → Apache-2.0, project structure.
 - **Phase 1:**
-  - **Check SoccerTrack v2's license** (data CC BY 4.0, plus the extra terms you accept to
-    download it from Hugging Face). Confirm we're allowed to **train models on it and release
-    the trained weights**.
+  - **SoccerTrack v2 terms:** CC BY 4.0 data is now allowed for training (with attribution,
+    2026-11-30). Still to do: read and record the extra terms you accept to download it from
+    Hugging Face, and confirm they allow **training and releasing the trained weights**; then
+    complete its entry in `docs/attributions.md`.
   - ✅ **Build our own baseline in `src/`** (done 2026-11-30): RF-DETR (pretrained COCO) +
     ByteTrack from `trackers`, in stages with Parquet/JSON files, compared to YOLO on the
-    20-second clip (table in the devlog; current pick: Medium). Pitch-keypoint options
+    20-second clip (table in the devlog). Defaults set: Medium, ball threshold 0.3. Pitch-keypoint options
     researched in `docs/pitch-keypoints.md` (nothing built).
-    Possible next steps: per-class ball threshold ~0.3 (`rfdetr.ClassThresholds`), filter
-    out non-players (pitch mask / team classification), fine-tune RF-DETR on soccer classes.
+    Possible next steps: filter out non-players (pitch mask / team classification), fine-tune RF-DETR on soccer classes.
   - Test the pipeline on **SoccerTrack v2** (amateur, full-pitch, labeled data on Hugging
     Face). Write an **evaluation script** that compares our output to the ground-truth labels.
   - Set up the **Windows/AMD PC** (AMD ROCm PyTorch wheels instead of PyPI torch) and time a

@@ -33,8 +33,18 @@ follow from that:
    PML-1.0 license.
 4. **Production tracker: Roboflow's [`trackers`](https://github.com/roboflow/trackers)**
    package (Apache-2.0).
-5. Training data must allow training *and* releasing the trained weights. SoccerTrack v2
-   (CC BY 4.0) still needs that confirmed (Phase 1 task).
+5. Training data must allow training *and* releasing the trained weights. On top of the
+   licenses in rule 1, **CC BY 4.0 is allowed for training data** (decided 2026-11-30), with
+   attribution recorded in [`attributions.md`](attributions.md) *before* the data is used.
+   CC BY 4.0 permits any use, including commercial, as long as the source is credited, the
+   license is linked, and changes are noted. Weights trained on CC BY data count as adapted
+   material, so `attributions.md` must accompany any weights we release.
+   - This allowance is for **training data only**, not for code, dependencies or pretrained
+     weights we import (rule 1 still applies to those).
+   - Other Creative Commons variants are **not** allowed without a new decision: NC
+     (non-commercial), ND (no derivatives) and SA (share-alike, a copyleft).
+   - Extra download terms (e.g. Hugging Face gated datasets) must also be read and recorded.
+     SoccerTrack v2's are still to be checked (Phase 1 task).
 
 **Why:** we have to retrain on amateur footage anyway. Roboflow's sample models were
 trained on professional Bundesliga broadcasts and won't transfer well to Veo youth and high

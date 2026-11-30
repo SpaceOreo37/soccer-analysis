@@ -296,3 +296,29 @@ See `docs/pitch-keypoints.md`.
 ### Open decisions for the owner
 - Allow **CC BY 4.0** for training data (needed for SoccerTrack v2)?
 - Use a **lower ball threshold (~0.3)** for RF-DETR in the pipeline defaults?
+
+## 2026-11-30 (later): Decisions: CC BY 4.0 data, ball threshold, default size, summary style
+
+- **CC BY 4.0 allowed for training data**, with attribution.
+  - New `docs/attributions.md` is where credits go: an entry must be added *before* a CC BY
+    dataset is used, and the file ships with any weights trained on it (trained weights count
+    as adapted material).
+  - It has a "planned" entry for SoccerTrack v2. Its extra Hugging Face download terms still
+    need reading.
+  - Scope: training data only. NC/ND/SA Creative Commons variants are still not allowed.
+  - Rules updated in `licensing.md` (rule 5), `CLAUDE.md` and `pitch-keypoints.md`.
+- **RF-DETR ball threshold 0.3** (person stays 0.5): `OPERATING_THRESHOLD` in `detect.py` is now
+  per class.
+  - In the 2026-11-30 benchmark, Medium found the ball in 39% of frames at 0.5 vs 67% at 0.3,
+    with no double-ball frames.
+  - Detection still saves everything ≥ 0.1. The threshold is only the operating point used by
+    tracking, rendering and stats.
+  - `compare_runs.py` now shows person and ball thresholds as separate rows.
+  - The four existing benchmark run folders keep their original 0.5 in `detect.json` (they
+    record what was actually run).
+- **Default model size: Medium.** It already was the default; now it's an explicit, commented
+  `DEFAULT_SIZE` used by both `detect.py` and `scripts/run_pipeline.py`.
+- Smoke test (30 frames, no `--size`): ran RF-DETR Medium, manifest shows
+  `{"person": 0.5, "ball": 0.3}`, ball found in 53% of those frames. Test folder deleted.
+- **Summary style rule** added to CLAUDE.md: short, plain language, decisions first, about 8
+  bullets max, technical details in the devlog.
