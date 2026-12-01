@@ -15,6 +15,11 @@ function Write-Status([hashtable]$fields) {
     $fields | ConvertTo-Json | Set-Content -Path $statusPath -Encoding UTF8
 }
 
+# Keep Windows awake while the job runs (released automatically when this script exits), so a
+# long job isn't paused if the power plan's sleep timer is ever turned on. No admin rights needed.
+Add-Type -Namespace Win32 -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);'
+[Win32.Power]::SetThreadExecutionState([uint32]"0x80000001") | Out-Null   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+
 $env:PYTHONWARNINGS = "ignore"
 $env:PYTHONUNBUFFERED = "1"   # flush prints to the log immediately
 $started = (Get-Date).ToString("s")
