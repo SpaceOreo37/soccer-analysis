@@ -82,11 +82,13 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   track.py             stage 2: ByteTrack (trackers) on saved person detections
   render.py            stage 3: annotated video from saved files; side_by_side()
   ball.py              one ball per frame (most confident); smarter motion-based rule later
+  evaluate.py          MOT export + HOTA/MOTA/IDF1 scoring (trackers.eval)
   stats.py             label-free metrics (persons/frame, ball rate, track fragmentation, ID breaks)
 baseline/              pyproject.toml + uv.lock for the separate YOLO baseline environment
 scripts/               runnable entry points
   run_pipeline.py      OUR pipeline on a video, stage by stage (main env)
   compare_runs.py      metrics table + side-by-side video from saved run folders (main env)
+  evaluate_mot.py      score the pipeline on MOT-labelled clips (SoccerTrack v2), on gladiator
   remote_run.py        run a pipeline job on gladiator from the Mac (pull, copy video, run, copy back)
   setup_windows_rocm.ps1  (on gladiator) build .venv from uv.lock + AMD ROCm torch wheels
   export_yolo_detections.py  YOLO baseline detections -> our stage-file format (baseline env)
@@ -95,7 +97,7 @@ scripts/               runnable entry points
   run_baseline.py      run their soccer example headless (auto-switches to the baseline env), time it,
                        save H.264 video + timings
   trim_clip.sh         cut a short clip with ffmpeg (frame-accurate re-encode)
-docs/                  devlog.md, licensing.md, attributions.md (CC BY data credits),
+docs/                  devlog.md, licensing.md, attributions.md (CC BY data credits), eval-results.md,
                        pitch-keypoints.md (research: AGPL-free pitch landmarks)
 data/                  local inputs (gitignored), e.g. data/clips/2e57b9_0_20s.mp4, 2e57b9_0_4s.mp4
 outputs/               pipeline outputs (gitignored): timings.jsonl (Phase 0 baseline),
@@ -225,6 +227,27 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   - Git for Windows converts to CRLF; `.gitattributes` keeps `*.sh` and `.githooks/*` LF.
   - The uv cache is on C: and the repo on D:, so the setup script sets `UV_LINK_MODE=copy`.
 
+## Evaluation against labelled data (SoccerTrack v2)
+- **Data (on gladiator only):** `D:\dev\soccer-analysis\data\soccertrack-v2\mot\`. 10 × 4-min
+  **panoramic** clips (4096×1080, 25 fps) + MOT ground truth (`frame,id,x,y,w,h,-1,...`,
+  **0-based frames**, all 22 players incl. goalkeepers, **no ball, no referees**). CC BY 4.0:
+  attribution in `docs/attributions.md`. The Hugging Face token is read-only and stored only on
+  gladiator (`hf auth login`); never ask the owner to paste it into chat.
+- **Run (on gladiator, repo root):**
+  `.venv\Scripts\python.exe scripts\evaluate_mot.py --gt-dir data\soccertrack-v2\mot --device cuda --frame-base 0 --tag all`
+  Official splits: `--sequences 128057,132831 --tag test` (M7+M9, **headline number**),
+  `--sequences 117093,132877 --tag val` (M2+M10); the other six are training matches.
+  Detections are cached per clip (`--redetect` to redo); re-scoring takes about a minute.
+  The full run takes ~43 min.
+- **Outputs:** `outputs/eval/soccertrack-v2/<run-name>/results-<tag>.json/.md`. **Record every
+  result in `docs/eval-results.md`** (committed) and compare on the test split.
+- **Baseline (2026-11-30, RF-DETR Medium + ByteTrack): test HOTA 19.3** (DetA 33.8, AssA 11.2,
+  MOTA 19.3, IDF1 21.6). Causes: loose boxes from squashing the panorama to 576×576, 127 IDs
+  for 22 players, far-side misses. See `docs/eval-results.md`.
+- Scoring library: `trackers.eval` (Apache-2.0, TrackEval port). Always sanity-check new
+  datasets: frame base (0 vs 1) and a self-score of 100.
+- AMD's docs say ROCm 7.2.1 on Windows has **no ML training support**. Plan training elsewhere.
+
 ## Running the Phase 0 baseline
 ```bash
 scripts/setup_baseline.sh                                  # once per machine
@@ -294,17 +317,16 @@ belong on the Windows/AMD PC.
 - **Phase 0 — Setup + baseline (done 2026-11-25).** uv env, Roboflow soccer example running on
   MPS, timing, licensing research → Apache-2.0, project structure.
 - **Phase 1:**
-  - **SoccerTrack v2 terms:** CC BY 4.0 data is now allowed for training (with attribution,
-    2026-11-30). Still to do: read and record the extra terms you accept to download it from
-    Hugging Face, and confirm they allow **training and releasing the trained weights**; then
-    complete its entry in `docs/attributions.md`.
+  - ✅ **SoccerTrack v2 terms** (2026-11-30): CC BY 4.0, pseudonymised, cite the paper. The
+    Hugging Face gate is "auto" (share contact info) with no extra terms, so training and
+    releasing trained weights is allowed with attribution. Recorded in `docs/attributions.md`.
   - ✅ **Build our own baseline in `src/`** (done 2026-11-30): RF-DETR (pretrained COCO) +
     ByteTrack from `trackers`, in stages with Parquet/JSON files, compared to YOLO on the
     20-second clip (table in the devlog). Defaults set: Medium, ball threshold 0.3. Pitch-keypoint options
     researched in `docs/pitch-keypoints.md` (nothing built).
     Possible next steps: filter out non-players (pitch mask / team classification), fine-tune RF-DETR on soccer classes.
-  - Test the pipeline on **SoccerTrack v2** (amateur, full-pitch, labeled data on Hugging
-    Face). Write an **evaluation script** that compares our output to the ground-truth labels.
+  - ✅ **Tested on SoccerTrack v2** with an evaluation script (2026-11-30): "before training"
+    baseline test HOTA 19.3 (see `docs/eval-results.md`).
   - ✅ **Windows/AMD PC set up as a remote GPU worker** (2026-11-30; see "Remote GPU worker").
     Still to do: time a **full match** there.
 - **Phase 2:** Restructure the pipeline into **stages that each save their output to a file**

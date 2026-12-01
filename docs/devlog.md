@@ -414,3 +414,71 @@ See `docs/pitch-keypoints.md`.
   position from recent motion and pick the candidate closest to that (or use a dedicated ball
   tracker). That would handle cases where a false "ball" scores higher than the real one, and
   bridge frames where the real ball isn't detected at all.
+
+## 2026-11-30 (night): First accuracy numbers on labelled data (SoccerTrack v2)
+
+### Data
+- The owner created a **read-only** Hugging Face token and entered it on gladiator themselves
+  (`hf auth login` over `ssh -t`). It's stored only on the PC; we only checked `hf auth whoami`.
+- Read the dataset card + `mot/README.md` first and recorded the terms in
+  `docs/attributions.md` **before** downloading the data: CC BY 4.0, pseudonymised, cite the
+  paper.
+- Downloaded only `mot/` (21 files, 3.59 GB, ~7 min) to
+  `D:\dev\soccer-analysis\data\soccertrack-v2\mot\`.
+- **What's labelled:**
+  - 10 four-minute clips (≈6,000 frames, 4096×1080, 25 fps) from a **fixed panoramic camera**
+    (not follow-cam).
+  - MOT text format `frame,id,x,y,w,h,-1,-1,-1,-1`, **0-based frames**.
+  - **All 22 players incl. goalkeepers in every frame**, each with a persistent ID.
+  - **No ball, no referees.**
+
+### Evaluation code
+- `src/soccer_analysis/evaluate.py`: tracks → MOT files (configurable first frame), MOT
+  reader/writer, scoring with `trackers.eval` (Apache-2.0, adapted from TrackEval; already a
+  dependency).
+- `scripts/evaluate_mot.py`: per clip, detection (cached) → tracking → MOT file, then
+  HOTA / CLEAR (MOTA) / Identity (IDF1).
+  - Ground truth is cut to the processed frames, and empty class/conf columns are treated as
+    scored.
+  - Result sets are named with `--tag` (all / test / val).
+- Plain-language metric explanations are in `evaluate.py` and `docs/eval-results.md`.
+- Sanity checks:
+  - our tracks scored against themselves = 100 / 100 / 100, 0 ID switches;
+  - shifting by one frame drops HOTA to 79.7;
+  - on SoccerTrack, frame base 0 scored higher than 1 (HOTA 50.2 vs 48.4 on 300 frames),
+    matching the README.
+
+### Baseline "before training" (RF-DETR Medium + ByteTrack, on gladiator)
+
+| Split | HOTA | DetA | AssA | MOTA | IDF1 | ID switches |
+|---|---|---|---|---|---|---|
+| **Test (M7 + M9)** | **19.3** | 33.8 | 11.2 | 19.3 | 21.6 | 1,557 |
+| Validation (M2 + M10) | 21.5 | 31.7 | 14.9 | 9.6 | 23.8 | 1,524 |
+| All 10 clips | 18.4 | 30.7 | 11.3 | 7.3 | 19.3 | 9,142 |
+
+- Speed: 59,842 frames in 43 min = **23.4 fps** on 4096×1080 (estimate was 75 min; the
+  smoke test's fps included model loading).
+- A 300-frame smoke test had scored HOTA 50.2. The full clips score much lower, so I checked
+  for an evaluation bug before trusting the numbers.
+  - **No sync drift:** the best frame offset was 0 across the whole clip.
+  - The drop is real, with three causes:
+    1. **loose boxes** from squashing the 4096-wide panorama into 576×576: boxes are 32% too
+       wide, and only 57% of players reach 50% overlap although 81% are found;
+    2. **broken tracks**: 127 IDs for 22 players;
+    3. **far-side players missed.**
+  - Details in `docs/eval-results.md`.
+
+### Ideas for improving the score (not done; owner decides)
+- **Tile the panorama** (e.g. 2–4 tiles at the natural aspect ratio) or run RF-DETR at a
+  non-square input size: no training needed, and should fix the loose boxes and far-side
+  misses.
+- **Better tracking:** longer `lost_track_buffer`, or an appearance-based tracker (BoT-SORT /
+  re-ID in `trackers`) to cut the 127 → 22 ID fragmentation.
+- **Fine-tune RF-DETR** on the 6 training matches. Note: AMD's docs list **"No ML training
+  support" on Windows** for ROCm 7.2.1, so training would need another setup (e.g. Linux on
+  the PC, or a cloud GPU).
+
+### What broke
+- Two remote commands failed because of quoting (a PowerShell one-liner, and a loop with
+  `\\` inside double quotes). Re-done with base64 `-EncodedCommand` / single quotes, as already
+  documented in CLAUDE.md.
