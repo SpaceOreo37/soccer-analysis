@@ -52,6 +52,35 @@ def warn_if_unpushed() -> None:
         print(f"WARNING: {ahead} local commit(s) not pushed; the PC will run the GitHub version. Run `git push`.")
 
 
+def git_pull(host: str, remote: str) -> None:
+    """`git pull --ff-only` on the PC; stop if dependencies changed (the ROCm env must be rebuilt)."""
+    before = ssh(host, f"cd /d {remote} && git rev-parse HEAD", capture=True).stdout.strip()
+    ssh(host, f"cd /d {remote} && git pull --ff-only")
+    changed = ssh(host, f"cd /d {remote} && git diff --name-only {before} HEAD", capture=True).stdout.split()
+    if "uv.lock" in changed or "pyproject.toml" in changed:
+        sys.exit("Dependencies changed. On the PC, run:\n"
+                 f"  ssh {host} \"powershell -ExecutionPolicy Bypass -File {remote}\\scripts\\setup_windows_rocm.ps1\"\n"
+                 "then start this job again (with --no-pull).")
+
+
+def ensure_remote_file(host: str, remote: str, source: Path) -> str:
+    """Copy a repo file (e.g. a video in data/, not in git) to the same path on the PC if missing or
+    a different size. Returns its Windows-style relative path."""
+    source = source.resolve()
+    if not source.is_relative_to(REPO_ROOT):
+        sys.exit(f"{source} must be inside this repo (e.g. data/clips/...), so it has the same path on the PC")
+    rel = source.relative_to(REPO_ROOT)
+    win_rel = str(rel).replace("/", "\\")
+    size_cmd = f'cd /d {remote} && if exist {win_rel} (for %I in ({win_rel}) do @echo %~zI) else (echo MISSING)'
+    if ssh(host, size_cmd, capture=True).stdout.strip() != str(source.stat().st_size):
+        parent = str(rel.parent).replace("/", "\\")  # take the parent of the POSIX path, then convert
+        ssh(host, f"cd /d {remote} && if not exist {parent} mkdir {parent}")
+        run(["scp", "-o", "BatchMode=yes", str(source), f"{host}:{remote.replace(chr(92), '/')}/{rel.as_posix()}"])
+    else:
+        print(f"Already on {host}: {win_rel}")
+    return win_rel
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", type=Path, required=True, help="video inside this repo, e.g. data/clips/x.mp4")
@@ -66,34 +95,14 @@ def main() -> None:
     args = parser.parse_args()
 
     source = args.source.resolve()
-    if not source.is_relative_to(REPO_ROOT):
-        sys.exit("--source must be a file inside this repo (e.g. data/clips/...), so it has the same path on the PC")
-    rel = source.relative_to(REPO_ROOT)  # e.g. data/clips/x.mp4
-    win_rel = str(rel).replace("/", "\\")
     remote = args.remote_repo
     remote_fwd = remote.replace("\\", "/")  # scp wants D:/dev/...
     run_name = args.run_name or f"rfdetr-{args.size}-{args.host}"
 
     warn_if_unpushed()
-
     if not args.no_pull:
-        before = ssh(args.host, f"cd /d {remote} && git rev-parse HEAD", capture=True).stdout.strip()
-        ssh(args.host, f"cd /d {remote} && git pull --ff-only")
-        changed = ssh(args.host, f"cd /d {remote} && git diff --name-only {before} HEAD", capture=True).stdout.split()
-        if "uv.lock" in changed or "pyproject.toml" in changed:
-            sys.exit("Dependencies changed. On the PC, run:\n"
-                     f"  ssh {args.host} \"powershell -ExecutionPolicy Bypass -File {remote}\\scripts\\setup_windows_rocm.ps1\"\n"
-                     "then start this job again (with --no-pull).")
-
-    # Copy the video if the PC doesn't have it (or has a different size).
-    size_cmd = f'cd /d {remote} && if exist {win_rel} (for %I in ({win_rel}) do @echo %~zI) else (echo MISSING)'
-    remote_size = ssh(args.host, size_cmd, capture=True).stdout.strip()
-    if remote_size != str(source.stat().st_size):
-        parent = str(rel.parent).replace("/", "\\")  # take the parent of the POSIX path, then convert
-        ssh(args.host, f"cd /d {remote} && if not exist {parent} mkdir {parent}")
-        run(["scp", "-o", "BatchMode=yes", str(source), f"{args.host}:{remote_fwd}/{rel.as_posix()}"])
-    else:
-        print(f"Video already on {args.host}: {win_rel}")
+        git_pull(args.host, remote)
+    win_rel = ensure_remote_file(args.host, remote, source)
 
     job = (f"cd /d {remote} && set PYTHONWARNINGS=ignore&& .venv\\Scripts\\python.exe scripts\\run_pipeline.py "
            f"--source {win_rel} --size {args.size} --stages {args.stages} --run-name {run_name} --device {args.device}"
