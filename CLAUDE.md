@@ -83,13 +83,17 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   render.py            stage 3: annotated video from saved files; side_by_side()
   ball.py              one ball per frame (most confident); smarter motion-based rule later
   evaluate.py          MOT export + HOTA/MOTA/IDF1 scoring (trackers.eval)
+  tiling.py            automatic tiling of very wide frames (>= 2:1) before detection
   stats.py             label-free metrics (persons/frame, ball rate, track fragmentation, ID breaks)
 baseline/              pyproject.toml + uv.lock for the separate YOLO baseline environment
 scripts/               runnable entry points
   run_pipeline.py      OUR pipeline on a video, stage by stage (main env)
   compare_runs.py      metrics table + side-by-side video from saved run folders (main env)
   evaluate_mot.py      score the pipeline on MOT-labelled clips (SoccerTrack v2), on gladiator
-  remote_run.py        run a pipeline job on gladiator from the Mac (pull, copy video, run, copy back)
+  remote_job.py        background jobs on gladiator: start / status / fetch / list (survive disconnects)
+  job_runner.ps1       (on gladiator) runs one background job; logs + status.json; keeps the PC awake
+  check_gpu.py         quick PyTorch/GPU health check (also a test job)
+  remote_run.py        run a short pipeline job on gladiator from the Mac (pull, copy video, run, copy back)
   setup_windows_rocm.ps1  (on gladiator) build .venv from uv.lock + AMD ROCm torch wheels
   export_yolo_detections.py  YOLO baseline detections -> our stage-file format (baseline env)
   _baseline_env.py     helper: re-launch a script in third_party/baseline-venv
@@ -169,6 +173,12 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
 - The YOLO baseline comparison: `export_yolo_detections.py` writes YOLO detections in the same
   format (it runs in the baseline env and imports only `soccer_analysis.tables`), and then
   **our** tracker and renderer run on them, so the comparison only differs in the detector.
+- **Tiling (automatic):** frames at least 2:1 wide (e.g. 4096×1080 panoramas) are cut into
+  overlapping square tiles (side = frame height, ≥20% overlap; 5 tiles for 4096×1080) and detected
+  in one batch. Boxes touching inner tile edges are dropped, and duplicates are merged with NMS.
+  16:9 video (Veo) is **not** tiled. `--tiling auto|on|off` (`tiling.py`, recorded in
+  `detect.json`). About 2.5× slower per frame. Forcing `on` for 16:9 (2 tiles) found more people
+  (22.8 vs 17.6 per frame on the 20 s clip), worth testing on Veo footage later.
 - Only persons are tracked. **Ball: at most one per frame**, the most confident box at or above
   the ball threshold (`ball.py`, `best_ball_per_frame`), used by rendering and stats. The raw
   `detections.parquet` keeps every candidate. Later: pick the ball using where it was in
@@ -213,6 +223,21 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   `git pull --ff-only` there, copies the video if needed (videos aren't in git; it keeps the
   same path under `data/`), runs `run_pipeline.py --device cuda`, and copies the run folder back
   to `outputs/runs/<clip>/rfdetr-<size>-gladiator/`.
+- **Long jobs: use background jobs** (survive disconnects / Mac sleep):
+  ```bash
+  uv run python scripts/remote_job.py start NAME -- scripts/<script>.py [args]   # returns at once
+  uv run python scripts/remote_job.py status NAME     # state, start/end, last log lines
+  uv run python scripts/remote_job.py fetch NAME      # logs + results -> same paths on the Mac
+  uv run python scripts/remote_job.py list
+  ```
+  `start` pulls, copies a `--source` video if needed, adds `--device cuda`, and launches
+  `scripts/job_runner.ps1` via **WMI (Win32_Process.Create)**. Windows OpenSSH kills everything
+  started inside an SSH session when it closes; WMI-started processes aren't part of the session.
+  The job runs as `ranbi` (same home, model weights, HF login), with GPU access verified.
+  Logs and `status.json` live in `D:\dev\soccer-analysis\outputs\jobs\NAME\`. The runner keeps
+  Windows awake while a job runs (`SetThreadExecutionState`); the power plan's sleep is also
+  "never". Options go *before* `--` (e.g. `start NAME --force -- ...` to replace a finished job).
+  `remote_run.py` (synchronous, waits for the result) is only for short jobs.
 - **Speed (2026-11-30, 20 s clip, detection, batch 1):** Nano 44.4 / **Medium 26.8** / Large
   20.0 fps, about 2.0–2.4× the Mac, with identical detections. Full 90-min match estimate:
   Medium ≈ 84 min of detection (not measured yet).
@@ -233,17 +258,21 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   **0-based frames**, all 22 players incl. goalkeepers, **no ball, no referees**). CC BY 4.0:
   attribution in `docs/attributions.md`. The Hugging Face token is read-only and stored only on
   gladiator (`hf auth login`); never ask the owner to paste it into chat.
-- **Run (on gladiator, repo root):**
+- **Run from the Mac as a background job** (default run name `rfdetr-medium-tiling-auto`):
+  `uv run python scripts/remote_job.py start eval-all -- scripts/evaluate_mot.py --gt-dir data/soccertrack-v2/mot --frame-base 0 --tag all`
+  then `... status eval-all` / `... fetch eval-all`. Or on gladiator itself:
   `.venv\Scripts\python.exe scripts\evaluate_mot.py --gt-dir data\soccertrack-v2\mot --device cuda --frame-base 0 --tag all`
   Official splits: `--sequences 128057,132831 --tag test` (M7+M9, **headline number**),
   `--sequences 117093,132877 --tag val` (M2+M10); the other six are training matches.
-  Detections are cached per clip (`--redetect` to redo); re-scoring takes about a minute.
-  The full run takes ~43 min.
+  Detections are cached per clip and per tiling mode (`--redetect` to redo); re-scoring takes about
+  a minute. Full run: ~43 min untiled, roughly 2.5× longer tiled.
 - **Outputs:** `outputs/eval/soccertrack-v2/<run-name>/results-<tag>.json/.md`. **Record every
   result in `docs/eval-results.md`** (committed) and compare on the test split.
 - **Baseline (2026-11-30, RF-DETR Medium + ByteTrack): test HOTA 19.3** (DetA 33.8, AssA 11.2,
   MOTA 19.3, IDF1 21.6). Causes: loose boxes from squashing the panorama to 576×576, 127 IDs
-  for 22 players, far-side misses. See `docs/eval-results.md`.
+  for 22 players, far-side misses. **With automatic tiling: test HOTA 30.1** (MOTA 30.4,
+  IDF1 28.4; misses −78%, but false boxes +52%, mostly non-players off the pitch/referees).
+  Next: keep only people on the pitch. See `docs/eval-results.md`.
 - Scoring library: `trackers.eval` (Apache-2.0, TrackEval port). Always sanity-check new
   datasets: frame base (0 vs 1) and a self-score of 100.
 - AMD's docs say ROCm 7.2.1 on Windows has **no ML training support**. Plan training elsewhere.

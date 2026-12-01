@@ -58,3 +58,32 @@ Per clip, HOTA ranges from 11.9 (117092) to 23.8 (132877).
 Checks that ruled out evaluation bugs: perfect self-score (100) on our own tracks; frames are
 0-based, and the wrong base (1) scored lower; the best frame offset between our tracks and
 the labels is 0 throughout the clip (no drift).
+
+### 2026-11-30: + automatic tiling (test split only)
+
+Same model and tracker; very wide frames are now cut into 5 overlapping 1080×1080 tiles
+(`tiling.py`). Run as a background job on gladiator: 2 clips, 11,952 frames in 24 min
+(**8.3 fps**).
+
+| Test (M7 + M9) | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|---|
+| Baseline (no tiling) | 19.3 | 33.8 | 11.2 | 19.3 | 21.6 | 1,557 | 104,233 | 106,364 |
+| **Tiling** | **30.1** | **45.7** | **20.0** | **30.4** | **28.4** | 1,361 | 158,083 | **23,579** |
+
+Per clip: M7 (128057) HOTA 34.1 / MOTA 59.9; M9 (132831) HOTA 26.6 / MOTA 0.9. Players tracked
+for most of the clip: 6 → 39 (of 44); players mostly lost: 3 → 0.
+
+**What changed:**
+- Missed players fell 78%, and loose boxes are no longer the main problem.
+- **False boxes rose 52%:** sharper tiles let the detector find people the labels don't
+  include. In M9, 49% of our boxes match no labelled player; only 7% of those are loose boxes
+  on real players. Of the rest, 54% are below all players (near touchline, benches,
+  near-side people), 43% at pitch height (likely referees, linesmen, people beside the pitch
+  ends) and 3% in the far stands.
+- **ID keeping is still weak** (AssA 20).
+
+**Next ideas:**
+- Keep only people inside the pitch area (a pitch polygon/mask; for the fixed SoccerTrack
+  camera one polygon per match, for Veo a per-frame homography in Phase 3).
+- Recognise referees (team/role classification).
+- Improve tracking (re-ID / longer track memory).

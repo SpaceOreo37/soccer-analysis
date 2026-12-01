@@ -482,3 +482,54 @@ See `docs/pitch-keypoints.md`.
 - Two remote commands failed because of quoting (a PowerShell one-liner, and a loop with
   `\\` inside double quotes). Re-done with base64 `-EncodedCommand` / single quotes, as already
   documented in CLAUDE.md.
+
+## 2026-11-30 (late night): Automatic tiling + disconnect-proof background jobs
+
+### Tiling (`src/soccer_analysis/tiling.py`)
+- Frames at least **2:1** wide are tiled automatically; 16:9 (Veo follow-cam, 1.78) is not.
+  `--tiling auto|on|off` in `run_pipeline.py` / `evaluate_mot.py`, recorded in `detect.json`.
+- Square tiles (side = frame height), evenly spaced with ≥ 20% overlap: 4096×1080 → **5 tiles
+  of 1080×1080, 326 px overlap**. All tiles go to RF-DETR in one batch.
+- Merging: boxes touching an *inner* tile edge are dropped (the overlap is wider than any
+  player, so that player is complete in the neighbouring tile), then per-class NMS (IoU 0.5)
+  removes duplicates. Our own code + supervision's NMS (MIT), so license-clean.
+- `evaluate_mot.py` re-detects when the cached detections used a different tiling mode, and
+  names runs `rfdetr-<size>-tiling-<mode>` by default, so the untiled baseline folder isn't
+  overwritten.
+- Mac check: forced tiling on the 16:9 clip (2 tiles) found 22.8 persons/frame vs 17.6 untiled
+  (YOLO: 23.1), at 7.3 vs 12.6 fps. Worth trying on real Veo footage later.
+
+### Background jobs on gladiator (`scripts/remote_job.py` + `scripts/job_runner.ps1`)
+- Windows OpenSSH kills everything started inside an SSH session when it closes. `start` instead
+  launches the runner through **WMI (`Win32_Process.Create`)**, so the job is outside the
+  session, runs as `ranbi`, and writes `outputs/jobs/<name>/{job.json, status.json, stdout.log,
+  stderr.log}` on the PC.
+- `status` shows state, times, exit code and the log tail, and flags "stopped unexpectedly" if
+  the process vanished. `fetch` copies logs plus results (automatic for `evaluate_mot.py` and
+  `run_pipeline.py`). `list` shows all jobs.
+- Tested:
+  - a 40 s GPU check job kept running after the starting SSH connection closed;
+  - it saw the RX 7900 XTX and computed on it, with the right user and home folder;
+  - it finished with exit code 0.
+- **Keep-awake:** the runner calls `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)`;
+  `powercfg /requests` showed it while a job ran. The PC's power plan sleep is also "never".
+- Bugs fixed while testing:
+  - the generated PowerShell had `$$true` instead of `$true`;
+  - `argparse.REMAINDER` swallowed options placed before `--`, so the command line is now
+    split at `--` manually.
+- The Mac has no automatic notification for PC jobs, so I polled `status` once a minute from a
+  background loop.
+
+### Quick score: 2 test clips with tiling (vs baseline)
+- **Test HOTA 19.3 → 30.1**, MOTA 19.3 → 30.4, IDF1 21.6 → 28.4. Missed players 106k → 24k
+  (−78%), false boxes 104k → 158k (+52%). Full table in `docs/eval-results.md`.
+- 300-frame check first (M7): HOTA 50.9 → 78.4 with tiling.
+- False boxes, diagnosed on M9: only 7% are loose boxes on real players. 54% are below all
+  labelled players (near touchline/benches), 43% at pitch height (referees, linesmen, people
+  beside the pitch), 3% in the far stands. **Next fix: keep only people on the pitch.**
+- Speed: 8.3 fps tiled (5 tiles/frame) vs 23.4 untiled.
+
+### Not done tonight (on purpose)
+- The full 10-clip tiled evaluation. The owner starts it in the morning:
+  `uv run python scripts/remote_job.py start eval-all -- scripts/evaluate_mot.py --gt-dir data/soccertrack-v2/mot --frame-base 0 --tag all`.
+  It reuses tonight's cached tiled detections for the 2 test clips, so ~8 clips ≈ 1 h 40 min.
