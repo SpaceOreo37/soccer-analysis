@@ -394,3 +394,23 @@ See `docs/pitch-keypoints.md`.
    (false) ball in **9.2%** of frames (Large 7.6%, YOLO 1.8%). The earlier "no double-ball
    frames" was only true at 0.5. Possible fix: keep only the most confident ball per frame.
    Owner decision.
+
+## 2026-11-30 (late): One ball per frame
+
+- **Decision:** keep only the **most confident ball per frame** (there's only one ball on the
+  pitch). New `src/soccer_analysis/ball.py` → `best_ball_per_frame(detections, threshold)`, used
+  by the render stage. `detections.parquet` still keeps every candidate (≥ 0.1), so nothing has
+  to be re-detected to change the rule.
+- **Check on real data** (PC Medium run, ball ≥ 0.3): 383 ball boxes in 334 frames became 334
+  boxes, max 1 per frame. The kept box is always the most confident, and no frame lost its ball.
+- Stats: "frames with ball" is unchanged by the rule. The old "frames with 2+ balls" is renamed
+  "frames with 2+ ball candidates, before top-1 rule", a diagnostic of raw detector output.
+  Medium at 0.3: 9.2%; YOLO at 0.25: 3.6%.
+- Re-rendered all 7 runs (CPU only, ~8 s each). New side-by-side with the current defaults:
+  `outputs/runs/2e57b9_0_20s/side_by_side_yolo-baseline_vs_rfdetr-medium-gladiator.mp4`.
+- Example, frame 148: two candidates (0.51 and 0.42), only the 0.51 one is drawn. From one
+  frame you can't tell which is the real ball.
+- **Smarter fix for later:** use **where the ball was in previous frames**. Predict its next
+  position from recent motion and pick the candidate closest to that (or use a dedicated ball
+  tracker). That would handle cases where a false "ball" scores higher than the real one, and
+  bridge frames where the real ball isn't detected at all.

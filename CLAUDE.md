@@ -81,6 +81,7 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   detect.py            stage 1: RF-DETR detection (person + sports ball)
   track.py             stage 2: ByteTrack (trackers) on saved person detections
   render.py            stage 3: annotated video from saved files; side_by_side()
+  ball.py              one ball per frame (most confident); smarter motion-based rule later
   stats.py             label-free metrics (persons/frame, ball rate, track fragmentation, ID breaks)
 baseline/              pyproject.toml + uv.lock for the separate YOLO baseline environment
 scripts/               runnable entry points
@@ -166,7 +167,10 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
 - The YOLO baseline comparison: `export_yolo_detections.py` writes YOLO detections in the same
   format (it runs in the baseline env and imports only `soccer_analysis.tables`), and then
   **our** tracker and renderer run on them, so the comparison only differs in the detector.
-- Only persons are tracked; the ball is drawn from raw detections (ball tracking comes later).
+- Only persons are tracked. **Ball: at most one per frame**, the most confident box at or above
+  the ball threshold (`ball.py`, `best_ball_per_frame`), used by rendering and stats. The raw
+  `detections.parquet` keeps every candidate. Later: pick the ball using where it was in
+  previous frames (motion prediction / a ball tracker) instead of confidence alone.
 - The tracking stage first removes near-identical person boxes (class-agnostic NMS,
   IoU > 0.7). YOLO's per-class NMS can output one person as both "player" and "referee"; after
   relabelling to "person" that made the tracker flip IDs (32/500 frames). RF-DETR has no
