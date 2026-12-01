@@ -1,0 +1,140 @@
+"""Evaluate our pipeline on a MOT-format labelled dataset (e.g. SoccerTrack v2 `mot/`).
+
+Expected layout (SoccerTrack v2):
+    <gt-dir>/<seq>.txt          ground truth (MOT text format)
+    <gt-dir>/clips/<seq>.mp4    the matching video
+
+For each sequence: detect (cached; use --redetect to redo) -> track -> write our tracks as a
+MOT file. Then score all sequences with HOTA / MOTA / IDF1 (see soccer_analysis/evaluate.py
+for what each metric means).
+
+Outputs: outputs/eval/<dataset>/<run-name>/
+    <seq>/             our stage files (detect.json, detections.parquet, tracks.parquet)
+    gt/<seq>.txt       ground truth, cut to the frames we processed
+    tracker/<seq>.txt  our tracks in MOT format
+    results-<tag>.json, results-<tag>.md, config-<tag>.json
+
+Run on the GPU worker (gladiator), from the repo root:
+    .venv\\Scripts\\python.exe scripts\\evaluate_mot.py --gt-dir data\\soccertrack-v2\\mot --device cuda
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from datetime import datetime
+from pathlib import Path
+
+import polars as pl
+
+from soccer_analysis.detect import DEFAULT_SIZE, RFDETR_SIZES, run_detection
+from soccer_analysis.evaluate import (SUMMARY_COLUMNS, evaluate, frames_processed, read_mot, tracks_to_mot,
+                                      write_mot)
+from soccer_analysis.track import run_tracking
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def int_list(text: str) -> list[int]:
+    return [int(x) for x in text.split(",") if x.strip()]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--gt-dir", type=Path, required=True, help="folder with <seq>.txt and clips/<seq>.mp4")
+    parser.add_argument("--dataset", help="name for the output folder (default: parent folder of --gt-dir)")
+    parser.add_argument("--size", choices=sorted(RFDETR_SIZES), default=DEFAULT_SIZE)
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--run-name", help="default: rfdetr-<size>")
+    parser.add_argument("--sequences", help="comma-separated subset (default: all)")
+    parser.add_argument("--max-frames", type=int, help="only the first N frames of each clip (smoke tests)")
+    parser.add_argument("--redetect", action="store_true", help="re-run detection even if cached")
+    parser.add_argument("--frame-base", type=int, default=1, help="first frame number in the ground truth")
+    parser.add_argument("--scored-classes", type=int_list, default=[1], help="GT class IDs to score, e.g. 1")
+    parser.add_argument("--distractor-classes", type=int_list, default=[],
+                        help="GT class IDs whose matched detections are ignored (neither TP nor FP)")
+    parser.add_argument("--tag", help="name for this result set, e.g. all / test (default: all, or custom "
+                                      "when --sequences is given); files: results-<tag>.json/.md")
+    args = parser.parse_args()
+
+    gt_dir = args.gt_dir.resolve()
+    dataset = args.dataset or gt_dir.parent.name
+    run_name = args.run_name or f"rfdetr-{args.size}"
+    out = REPO_ROOT / "outputs" / "eval" / dataset / run_name
+    sequences = (args.sequences.split(",") if args.sequences
+                 else sorted(p.stem for p in gt_dir.glob("*.txt") if (gt_dir / "clips" / f"{p.stem}.mp4").exists()))
+    if not sequences:
+        raise SystemExit(f"No <seq>.txt with a matching clips/<seq>.mp4 in {gt_dir}")
+
+    timings: dict[str, dict[str, float]] = {}
+    for seq in sequences:
+        video = gt_dir / "clips" / f"{seq}.mp4"
+        run_dir = out / seq
+        print(f"=== {seq}", flush=True)
+        t = time.perf_counter()
+        if args.redetect or not (run_dir / "detections.parquet").exists():
+            run_detection(video, run_dir, size=args.size, device=args.device, max_frames=args.max_frames)
+        detect_s = time.perf_counter() - t
+        t = time.perf_counter()
+        run_tracking(run_dir)
+        track_s = time.perf_counter() - t
+
+        n = frames_processed(run_dir)
+        rows = tracks_to_mot(run_dir, out / "tracker" / f"{seq}.txt", frame_base=args.frame_base)
+        gt = read_mot(gt_dir / f"{seq}.txt").filter(pl.col("frame") < args.frame_base + n)
+        # Ground truth with empty class/confidence columns (-1, e.g. SoccerTrack v2) would match no
+        # scored class: treat those rows as scored class 1 / conf 1. Real 0 flags ("ignore") stay.
+        gt = gt.with_columns(
+            pl.when(pl.col("cls") == -1).then(1).otherwise(pl.col("cls")).alias("cls"),
+            pl.when(pl.col("conf") == -1).then(1).otherwise(pl.col("conf")).alias("conf"),
+        )
+        write_mot(gt, out / "gt" / f"{seq}.txt")
+        detect_json = json.loads((run_dir / "detect.json").read_text())
+        timings[seq] = {"frames": n, "detect_seconds": round(detect_s, 1), "track_seconds": round(track_s, 1),
+                        "detect_fps": detect_json["timing"].get("overall_fps")}
+        cached = " (cached)" if detect_s < 1 else ""
+        print(f"  {n} frames | {rows} tracked boxes | {len(gt)} GT boxes | detect {detect_s:.0f} s{cached} | "
+              f"track {track_s:.1f} s", flush=True)
+
+    tag = args.tag or ("custom" if args.sequences else "all")
+    gt_eval, tr_eval = out / f"_eval-{tag}" / "gt", out / f"_eval-{tag}" / "tracker"
+    for d in (gt_eval, tr_eval):  # score exactly the selected sequences
+        d.mkdir(parents=True, exist_ok=True)
+        for old in d.glob("*.txt"):
+            old.unlink()
+    for seq in sequences:
+        (gt_eval / f"{seq}.txt").write_bytes((out / "gt" / f"{seq}.txt").read_bytes())
+        (tr_eval / f"{seq}.txt").write_bytes((out / "tracker" / f"{seq}.txt").read_bytes())
+    result = evaluate(gt_eval, tr_eval, args.scored_classes, args.distractor_classes)
+    table = result.table(columns=SUMMARY_COLUMNS)
+    print("\n" + table)
+
+    config = {
+        "created": datetime.now().isoformat(timespec="seconds"),
+        "dataset": dataset,
+        "gt_dir": str(gt_dir),
+        "run_name": run_name,
+        "tag": tag,
+        "sequences": sequences,
+        "detector": f"rfdetr-{args.size}",
+        "device": args.device,
+        "max_frames": args.max_frames,
+        "frame_base": args.frame_base,
+        "scored_classes": args.scored_classes,
+        "distractor_classes": args.distractor_classes,
+        "iou_threshold_clear_identity": 0.5,
+        "timings": timings,
+    }
+    (out / f"config-{tag}.json").write_text(json.dumps(config, indent=2) + "\n")
+    result.save(out / f"results-{tag}.json")
+    (out / f"results-{tag}.md").write_text(
+        f"# {dataset}: {run_name} ({tag})\n\nCreated {config['created']} on device `{args.device}`; "
+        f"scored GT classes {args.scored_classes}, distractor classes {args.distractor_classes}.\n\n"
+        f"```\n{table}\n```\n"
+    )
+    print(f"\nSaved {out / f'results-{tag}.json'} and results-{tag}.md")
+
+
+if __name__ == "__main__":
+    main()
