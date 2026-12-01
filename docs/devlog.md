@@ -310,7 +310,8 @@ See `docs/pitch-keypoints.md`.
 - **RF-DETR ball threshold 0.3** (person stays 0.5): `OPERATING_THRESHOLD` in `detect.py` is now
   per class.
   - In the 2026-11-30 benchmark, Medium found the ball in 39% of frames at 0.5 vs 67% at 0.3,
-    with no double-ball frames.
+    ~~with no double-ball frames~~. **Correction (2026-11-30, later):** that was only true at
+    0.5. At 0.3, Medium has a second (false) ball in 9.2% of frames (Large 7.6%, YOLO 1.8%).
   - Detection still saves everything ≥ 0.1. The threshold is only the operating point used by
     tracking, rendering and stats.
   - `compare_runs.py` now shows person and ball thresholds as separate rows.
@@ -322,3 +323,74 @@ See `docs/pitch-keypoints.md`.
   `{"person": 0.5, "ball": 0.3}`, ball found in 53% of those frames. Test folder deleted.
 - **Summary style rule** added to CLAUDE.md: short, plain language, decisions first, about 8
   bullets max, technical details in the devlog.
+
+## 2026-11-30 (evening): Windows/AMD PC "gladiator" set up as a remote GPU worker
+
+### Setup
+- **SSH:** key-based login already worked (`~/.ssh/config` alias `gladiator` → `ranbi@<tailscale IP>`,
+  key `~/.ssh/id_ed25519`). Verified the Windows admin rule: `ranbi` is in Administrators, so
+  the key lives in `C:\ProgramData\ssh\administrators_authorized_keys`. Its ACL is
+  SYSTEM + Administrators only, which OpenSSH requires. Remote shell: cmd.exe.
+- **Inventory:**
+  - Windows 11 Pro 26H2 (build 26300), RX 7900 XTX with Adrenalin 26.11.2 (Windows driver
+    32.0.32029.2010), plus the CPU's built-in Radeon graphics.
+  - 31 GB RAM; free space C: 79 GB, D: 473 GB, E: 638 GB.
+  - git 2.48 and ffmpeg present; Python 3.11/3.13 but no 3.12; no uv; long paths off.
+- **Installed:** uv 0.13.10 (winget, user scope), Python 3.12.16 (uv-managed). Repo cloned to
+  `D:\dev\soccer-analysis` (short path because long paths are off; D: has the space).
+- **AMD PyTorch:** AMD's docs (Radeon/Ryzen, Windows) list **ROCm 7.2.1 + PyTorch 2.9.1, Python
+  3.12 only**, RX 7900 XTX (gfx1100) supported, and say "the 26.2.2 graphics driver must be
+  installed". `repo.radeon.com/rocm/windows/` has nothing newer than 7.2.1. The PC's newer
+  26.11.2 driver **worked**, so no driver change was needed. Smart App Control is off and
+  Application Guard isn't installed (AMD says both can interfere).
+- **Why not just `uv sync`:** AMD's torch wheel requires `rocm[libraries]==7.2.1`, a source
+  package whose `setup.py` works out its dependencies on the target machine at install time
+  ("intended to be built implicitly on a target machine"). That can't go into a lock file built
+  on the Mac. Read via HTTP range requests on the wheel metadata (no 800 MB download) plus the
+  sdist's files (not executed).
+- **Solution:** `scripts/setup_windows_rocm.ps1` runs
+  `uv sync --locked --inexact --no-install-package torch --no-install-package torchvision`,
+  then `uv pip install`s AMD's 7.2.1 SDK + torch + torchvision wheels (~2.5 GB, 3.5 min). Jobs
+  use `.venv\Scripts\python.exe` and never `uv run`. Verified: `torch 2.9.1+rocm7.2.1`, HIP
+  7.2.53211, `cuda.is_available() == True`, **device 0 = AMD Radeon RX 7900 XTX** (the
+  integrated GPU isn't listed), `uv pip check`: all 69 packages compatible.
+- **`scripts/remote_run.py`** (Mac side): warns about unpushed code, `git pull --ff-only` on the
+  PC (stops if `uv.lock`/`pyproject.toml` changed), copies the video if missing, runs
+  `run_pipeline.py --device cuda`, copies the run folder back as
+  `outputs/runs/<clip>/rfdetr-<size>-gladiator/`.
+- Added `.gitattributes` so `*.sh` and `.githooks/*` keep LF line endings on Windows.
+
+### Benchmark: same 20 s clip (500 frames, 1080p), detection fps, sustained
+
+| Size | Mac M2 (MPS) | PC RX 7900 XTX (ROCm) | Speed-up |
+|---|---|---|---|
+| Nano (384 px) | 22.2 | 44.4 | 2.0× |
+| Medium (576 px) | 11.7 | 26.8 | 2.3× |
+| Large (704 px) | 8.3 | 20.0 | 2.4× |
+
+- Same results on both machines: persons per frame identical (16.1 / 19.2 / 19.5), ball rate
+  at 0.3 within 0.6 points, unique IDs within 1. The PC runs used the new 0.3 ball threshold;
+  the Mac runs were recorded at 0.5 (the "at ≥0.3" column compares like with like).
+- One-time setup on the first run of each size: 37 s (Nano), 18 s (Large), mostly the weights
+  download (to `C:\Users\ranbi\.roboflow\models`). Medium (already downloaded by the smoke
+  test) set up in 2.5 s.
+- Tracking 0.7 s and rendering ~4 s per 500 frames on the PC.
+- **Full-match estimate** (90 min = 135,000 frames), detection only, batch size 1, no
+  optimisation: Nano ≈ 51 min, **Medium ≈ 84 min**, Large ≈ 1 h 53 min. Rendering would add
+  ~18 min. Not measured yet (Phase 1 task). Possible speed-ups later: batching frames,
+  half precision, `optimize_for_inference()`.
+
+### What broke (and fixes)
+1. A combined cmd command with `mkdir D:\dev 2>nul & ...` failed with "The system cannot find
+   the path specified". `if not exist X mkdir X` works. Cause not pinned down. Documented in
+   CLAUDE.md.
+2. PowerShell over SSH printed CLIXML progress noise. Fixed with
+   `$ProgressPreference='SilentlyContinue'`; scripts are sent base64-encoded
+   (`-EncodedCommand`) to avoid quoting problems.
+3. `remote_run.py` first tried to create `.` instead of `data\clips`. I took the parent of a
+   *Windows* path string with the Mac's path class, where `\` is an ordinary character.
+   Fixed by taking the parent of the POSIX path first.
+4. **Correction to the previous entry:** at ball threshold 0.3, RF-DETR Medium has a second
+   (false) ball in **9.2%** of frames (Large 7.6%, YOLO 1.8%). The earlier "no double-ball
+   frames" was only true at 0.5. Possible fix: keep only the most confident ball per frame.
+   Owner decision.

@@ -37,7 +37,7 @@ Repo: https://github.com/SpaceOreo37/soccer-analysis (branch `main`).
 | Machine | Role | PyTorch device | Notes |
 |---|---|---|---|
 | MacBook Air M2, 24 GB, **fanless** | Development | `mps` | Only process **short clips** (≤30 s). It slows down when it gets hot (thermal throttling). |
-| Windows PC, AMD RX 7900 XTX | Full matches, future GPU worker | `cuda` with AMD's ROCm build (verify with `torch.cuda.is_available()`) | Uses AMD's PyTorch for Windows, which needs **Python 3.12**. Not set up yet (Phase 1). |
+| Windows PC **"gladiator"**, AMD RX 7900 XTX, 31 GB RAM | Remote GPU worker (full matches), controlled from the Mac over SSH | `cuda` (AMD's ROCm build of PyTorch uses the `cuda` API; device 0 = RX 7900 XTX) | Set up 2026-11-30. See "Remote GPU worker" below. |
 
 Python is pinned to **3.12** (`.python-version`, `requires-python`) on both machines so they match.
 
@@ -66,9 +66,10 @@ only for re-running the YOLO comparison. You don't need to activate it:
   `src/` files that import it).
 - Never pip-install into either environment by hand. The lock files are the source of truth.
 - `uv run` / `uv sync` make `.venv` match `uv.lock` exactly and remove anything extra.
-- Windows/AMD caveat: both lock files resolve `torch` from PyPI. On the AMD PC, AMD's ROCm
-  PyTorch wheels must replace it (probably via a platform-specific uv index/source). Work this
-  out in Phase 1.
+- Windows/AMD: `uv.lock` resolves `torch` from PyPI (fine on the Mac). On gladiator,
+  `scripts/setup_windows_rocm.ps1` installs everything from the lock *except* torch/torchvision
+  and then adds AMD's ROCm wheels. AMD's `rocm` package works out its dependencies on the
+  target machine at install time, so it can't go into the shared lock. See "Remote GPU worker".
 
 ## Layout
 ```
@@ -85,6 +86,8 @@ baseline/              pyproject.toml + uv.lock for the separate YOLO baseline e
 scripts/               runnable entry points
   run_pipeline.py      OUR pipeline on a video, stage by stage (main env)
   compare_runs.py      metrics table + side-by-side video from saved run folders (main env)
+  remote_run.py        run a pipeline job on gladiator from the Mac (pull, copy video, run, copy back)
+  setup_windows_rocm.ps1  (on gladiator) build .venv from uv.lock + AMD ROCm torch wheels
   export_yolo_detections.py  YOLO baseline detections -> our stage-file format (baseline env)
   _baseline_env.py     helper: re-launch a script in third_party/baseline-venv
   setup_baseline.sh    clone roboflow/sports (pinned), build third_party/baseline-venv, download models+videos
@@ -99,6 +102,7 @@ outputs/               pipeline outputs (gitignored): timings.jsonl (Phase 0 bas
 third_party/           gitignored, never committed:
   sports/              roboflow/sports clone (never edited)
   baseline-venv/       the YOLO baseline environment
+.gitattributes         keeps *.sh and .githooks/* with LF line endings on Windows
 .githooks/pre-commit   refuses commits with videos, weights, datasets, files >20 MB,
                        or src/ files that import ultralytics
 ```
@@ -176,6 +180,46 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
 - RF-DETR weights download to `~/.roboflow/models/` (outside the repo; ~370–420 MB each).
 - Benchmarks on the fanless Mac: use ≥300 frames, run detection for each model with a cool-down
   in between, and track/render afterwards (see devlog 2026-11-30).
+
+## Remote GPU worker: gladiator (Windows PC, RX 7900 XTX)
+- **Reach it:** `ssh gladiator` from the Mac (over Tailscale; alias in `~/.ssh/config`, user
+  `ranbi`, key `~/.ssh/id_ed25519`, no password). `ranbi` is an administrator, so Windows
+  OpenSSH reads the key from `C:\ProgramData\ssh\administrators_authorized_keys` (ACL:
+  SYSTEM + Administrators only), not from the user's `.ssh` folder. The remote shell is
+  **cmd.exe**.
+- **Repo:** `D:\dev\soccer-analysis` (clone of GitHub `main`, hooks enabled). Tools: git 2.48,
+  uv 0.13.10 (winget), Python 3.12.16 (uv-managed), ffmpeg (winget). Space: D: ~470 GB free.
+- **Environment:** `D:\dev\soccer-analysis\.venv` = everything in `uv.lock` except
+  torch/torchvision, plus AMD's **ROCm 7.2.1** wheels (`torch 2.9.1+rocm7.2.1`,
+  `torchvision 0.24.1+rocm7.2.1`, `rocm-sdk-*`). Built by `scripts\setup_windows_rocm.ps1`.
+  - **Never run `uv run` or plain `uv sync` on gladiator.** They would swap torch back to PyPI's
+    (no AMD GPU). Use `.venv\Scripts\python.exe`, and re-run the setup script after
+    `uv.lock` / `pyproject.toml` change (`remote_run.py` stops and says so):
+    `ssh gladiator "powershell -ExecutionPolicy Bypass -File D:\dev\soccer-analysis\scripts\setup_windows_rocm.ps1"`
+  - Driver: Adrenalin **26.11.2** works. AMD's docs ask for 26.2.2 for the 7.2.1 release; newer
+    has been fine. Smart App Control is off (AMD says it can interfere with ROCm).
+- **Run a job from the Mac:**
+  ```bash
+  uv run python scripts/remote_run.py --source data/clips/2e57b9_0_20s.mp4            # Medium
+  uv run python scripts/remote_run.py --source data/clips/2e57b9_0_20s.mp4 --size large
+  ```
+  It warns if local code isn't pushed (the PC runs the GitHub version), runs
+  `git pull --ff-only` there, copies the video if needed (videos aren't in git; it keeps the
+  same path under `data/`), runs `run_pipeline.py --device cuda`, and copies the run folder back
+  to `outputs/runs/<clip>/rfdetr-<size>-gladiator/`.
+- **Speed (2026-11-30, 20 s clip, detection, batch 1):** Nano 44.4 / **Medium 26.8** / Large
+  20.0 fps, about 2.0–2.4× the Mac, with identical detections. Full 90-min match estimate:
+  Medium ≈ 84 min of detection (not measured yet).
+- **Windows gotchas:**
+  - From zsh, wrap remote commands in **single quotes** so backslashes arrive unchanged.
+  - `mkdir X 2>nul` failed silently over SSH; use `if not exist X mkdir X`.
+  - For PowerShell, send scripts base64-encoded:
+    `powershell -NoProfile -EncodedCommand <UTF-16LE base64>`, and set
+    `$ProgressPreference='SilentlyContinue'` (otherwise CLIXML progress noise comes back).
+  - `scp` paths use forward slashes: `gladiator:D:/dev/soccer-analysis/...`.
+  - Windows long paths are **off**: keep paths short.
+  - Git for Windows converts to CRLF; `.gitattributes` keeps `*.sh` and `.githooks/*` LF.
+  - The uv cache is on C: and the repo on D:, so the setup script sets `UV_LINK_MODE=copy`.
 
 ## Running the Phase 0 baseline
 ```bash
@@ -257,8 +301,8 @@ belong on the Windows/AMD PC.
     Possible next steps: filter out non-players (pitch mask / team classification), fine-tune RF-DETR on soccer classes.
   - Test the pipeline on **SoccerTrack v2** (amateur, full-pitch, labeled data on Hugging
     Face). Write an **evaluation script** that compares our output to the ground-truth labels.
-  - Set up the **Windows/AMD PC** (AMD ROCm PyTorch wheels instead of PyPI torch) and time a
-    full match there.
+  - ✅ **Windows/AMD PC set up as a remote GPU worker** (2026-11-30; see "Remote GPU worker").
+    Still to do: time a **full match** there.
 - **Phase 2:** Restructure the pipeline into **stages that each save their output to a file**
   (detections → tracks → pitch coordinates → stats). Add team classification, a possession
   estimate, and heatmaps.
