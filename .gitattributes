@@ -1,0 +1,4 @@
+# Git for Windows converts text files to CRLF line endings on checkout (core.autocrlf=true).
+# Shell scripts and git hooks break with CRLF ("/bin/sh^M: bad interpreter"), so keep them LF.
+*.sh        text eol=lf
+.githooks/* text eol=lf
