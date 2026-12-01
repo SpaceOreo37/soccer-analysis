@@ -26,7 +26,7 @@ ROWS = [
     ("persons_per_frame_min_max", "Persons per frame (min-max)"),
     ("ball_frames_pct", "Frames with ball, at threshold (%)"),
     ("ball_frames_pct_at_0.3", "Frames with ball, conf >= 0.3 (%)"),
-    ("frames_with_2plus_balls_pct", "Frames with 2+ balls (%)"),
+    ("frames_with_2plus_ball_candidates_pct", "Frames with 2+ ball candidates, before top-1 rule (%)"),
     ("unique_track_ids", "Unique track IDs"),
     ("active_tracks_mean", "Active tracks per frame (mean)"),
     ("ids_per_active_track", "IDs per active track (lower = steadier)"),

@@ -3,8 +3,10 @@
 There is no ground truth for the sample clip, so these are *proxies*:
 - persons per frame: at the detector's own operating threshold. Higher isn't automatically
   better: a COCO "person" model also finds coaches, ball boys and fans.
-- ball rate: share of frames with at least one ball box. Without labels this can't
-  separate true from false balls; check the video.
+- ball rate: share of frames with at least one ball box at the threshold. Rendering keeps
+  only the most confident one per frame (ball.py); "2+ ball candidates" shows how often the
+  raw detector output had extra (false) balls. Without labels this can't separate true from
+  false balls; check the video.
 - track fragmentation: unique track IDs vs. how many tracks are active at once. With a
   perfect tracker on a 20 s clip, unique IDs is only a bit above active tracks (people
   entering/leaving view); every ID break adds one more ID.
@@ -86,7 +88,8 @@ def run_stats(run_dir: Path, extra_ball_threshold: float = 0.3) -> dict[str, Any
         "persons_per_frame_min_max": [int(persons.min()), int(persons.max())],
         "ball_frames_pct": round(100.0 * float((ball_default > 0).mean()), 1),
         f"ball_frames_pct_at_{extra_ball_threshold}": round(100.0 * float((ball_low > 0).mean()), 1),
-        "frames_with_2plus_balls_pct": round(100.0 * float((ball_default > 1).mean()), 1),
+        # raw detector output, before the one-ball-per-frame rule (ball.py) is applied
+        "frames_with_2plus_ball_candidates_pct": round(100.0 * float((ball_default > 1).mean()), 1),
     }
     if not tracks.is_empty():
         active = per_frame_counts(tracks)

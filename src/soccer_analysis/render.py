@@ -12,8 +12,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import polars as pl
 
+from soccer_analysis.ball import best_ball_per_frame
 from soccer_analysis.tables import boxes_by_frame, read_detections, read_json, read_tracks
 from soccer_analysis.video import H264Writer, iter_frames, video_info
 
@@ -36,10 +36,7 @@ def render_run(video: Path, run_dir: Path, out: Path | None = None, title: str |
     out = out or run_dir / "annotated.mp4"
 
     tracks = boxes_by_frame(read_tracks(run_dir), n_frames)
-    balls = boxes_by_frame(
-        read_detections(run_dir).filter((pl.col("label") == "ball") & (pl.col("confidence") >= ball_threshold)),
-        n_frames,
-    )
+    balls = boxes_by_frame(best_ball_per_frame(read_detections(run_dir), ball_threshold), n_frames)  # <= 1 per frame
 
     ellipse = sv.EllipseAnnotator(thickness=2, color_lookup=sv.ColorLookup.TRACK)
     label = sv.LabelAnnotator(text_scale=0.45, text_padding=3, text_position=sv.Position.BOTTOM_CENTER,
