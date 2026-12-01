@@ -12,19 +12,31 @@ download, what we used it for, and what we changed.
 
 ## Datasets
 
-### SoccerTrack v2 (status: planned, not downloaded yet)
+### SoccerTrack v2 (status: in use for evaluation since 2026-11-30)
 
+- **Name / version:** SoccerTrack v2, release **v1.2** (Hugging Face dataset card).
 - **Creators:** Atom Scott et al., *SoccerTrack v2: A Full-Pitch Panoramic Video Dataset
-  for Game State Reconstruction and Ball Action Spotting* (arXiv:2508.01802)
-- **Source:** https://huggingface.co/datasets/atomscott/soccertrack-v2 ·
-  https://atomscott.github.io/SoccerTrack-v2/
-- **License:** CC BY 4.0 (videos and annotations), https://creativecommons.org/licenses/by/4.0/
-  (code: MIT)
-- **Extra terms:** Hugging Face requires agreeing to share contact information before
-  download. These terms must still be read and recorded here (Phase 1 task) before use.
-- **Planned use:** evaluation (Phase 1); training player/ball detectors and pitch-keypoint
-  models, possibly using virtual pan/zoom crops cut from the panoramic video (see
-  `pitch-keypoints.md`).
-- **Changes:** to be recorded when used (e.g. "cropped and resized frames; converted labels
-  to YOLO-pose format").
-- **Citation:** the authors ask that the technical report be cited when publishing results.
+  for Game State Reconstruction and Ball Action Spotting* (arXiv:2508.01802). Ten
+  university-level matches recorded by fixed panoramic cameras.
+- **Source:** https://huggingface.co/datasets/atomscott/soccertrack-v2 (code, loaders and
+  evaluation tools: https://github.com/AtomScott/SoccerTrack-v2)
+- **License:** **CC BY 4.0** (https://creativecommons.org/licenses/by/4.0/), per the dataset
+  card's `license: cc-by-4.0` and its License section. Code repository: MIT.
+- **Terms as stated by the dataset card (read 2026-11-30):** "CC BY 4.0. The release is
+  pseudonymised: players are identified by jersey numbers and integer identifiers, and no
+  personal names are included. Please cite the SoccerTrack v2 paper (in submission; citation
+  to be added) when publishing results."
+- **Access gate:** Hugging Face "auto" gate: access is granted automatically after the account
+  agrees to share its contact information with the dataset authors. No extra license terms
+  are shown beyond CC BY 4.0. Downloaded with a read-only token stored only on gladiator.
+- **What we use:** the `mot/` folder only: 10 four-minute clips (4096x1080, 25 fps) and their
+  bounding-box ground truth (`frame,id,x,y,w,h,-1,-1,-1,-1`, 22 players incl. goalkeepers per
+  frame, no ball, no referees). `mot/README.md` says the ground truth comes from the
+  SoccerTrack Challenge 2025 organisers (MMSports 2025).
+- **Use:** evaluation of our detector + tracker (Phase 1 "before training" baseline). Possible
+  later use: training (allowed under CC BY 4.0 with this attribution).
+- **Changes we make:** for scoring, copies of the ground-truth files are cut to the frames we
+  processed, and the empty class/confidence columns (`-1`) are set to 1 so that every labelled
+  box is scored. The original files are not modified or redistributed.
+- **Citation:** cite the SoccerTrack v2 paper (arXiv:2508.01802; final citation "to be added"
+  by the authors) when publishing results.
