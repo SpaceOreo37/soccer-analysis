@@ -183,18 +183,23 @@ def main() -> None:
     p.add_argument("--no-pull", action="store_true", help="skip git pull on the PC")
     p.add_argument("--force", action="store_true", help="replace a finished/failed job with the same name")
     p.add_argument("--fetch", action="append", help="extra result path pattern to fetch later (repo-relative)")
-    p.add_argument("command", nargs=argparse.REMAINDER, help="-- scripts/<script>.py [args...]")
     p = sub.add_parser("status", help="show state and the end of the log")
     p.add_argument("name")
     p.add_argument("--lines", type=int, default=15)
     p = sub.add_parser("fetch", help="copy logs + results back to the Mac")
     p.add_argument("name")
     sub.add_parser("list", help="list jobs on the PC")
-    a = parser.parse_args()
+    # Everything after the first "--" is the job command; split it off ourselves so that options
+    # like --force / --no-pull can come before it.
+    argv = sys.argv[1:]
+    command: list[str] = []
+    if "--" in argv:
+        i = argv.index("--")
+        argv, command = argv[:i], argv[i + 1:]
+    a = parser.parse_args(argv)
+    a.command = command
     if getattr(a, "name", None) and not NAME_RE.match(a.name):
         sys.exit("Job names may only use letters, digits, '-', '_' and '.'")
-    if a.action == "start" and a.command[:1] == ["--"]:
-        a.command = a.command[1:]  # argparse keeps the "--" separator at the front
     {"start": start, "status": status, "fetch": fetch, "list": list_jobs}[a.action](a)
 
 
