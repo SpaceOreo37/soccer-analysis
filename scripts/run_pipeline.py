@@ -39,6 +39,8 @@ def main() -> None:
     parser.add_argument("--run-name", help="default: rfdetr-<size>")
     parser.add_argument("--stages", default=",".join(STAGES), help=f"comma-separated subset of {STAGES}")
     parser.add_argument("--max-frames", type=int, help="only the first N frames (smoke tests)")
+    parser.add_argument("--tiling", choices=["auto", "on", "off"], default="auto",
+                        help="auto: tile very wide frames (>= 2:1, e.g. panoramas), not 16:9 video")
     args = parser.parse_args()
 
     stages = [s.strip() for s in args.stages.split(",") if s.strip()]
@@ -50,7 +52,8 @@ def main() -> None:
 
     if "detect" in stages:
         t = time.perf_counter()
-        run_detection(source, run_dir, size=args.size, device=args.device, max_frames=args.max_frames)
+        run_detection(source, run_dir, size=args.size, device=args.device, max_frames=args.max_frames,
+                      tiling=args.tiling)
         timing = json.loads((run_dir / "detect.json").read_text())["timing"]
         print(f"detect: {time.perf_counter() - t:.1f} s | burst {timing.get('burst_fps')} fps | "
               f"sustained {timing.get('sustained_fps')} fps")

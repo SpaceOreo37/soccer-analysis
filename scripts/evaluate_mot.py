@@ -46,7 +46,9 @@ def main() -> None:
     parser.add_argument("--dataset", help="name for the output folder (default: parent folder of --gt-dir)")
     parser.add_argument("--size", choices=sorted(RFDETR_SIZES), default=DEFAULT_SIZE)
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--run-name", help="default: rfdetr-<size>")
+    parser.add_argument("--run-name", help="default: rfdetr-<size>-tiling-<mode>")
+    parser.add_argument("--tiling", choices=["auto", "on", "off"], default="auto",
+                        help="auto: tile very wide frames (>= 2:1, e.g. panoramas), not 16:9 video")
     parser.add_argument("--sequences", help="comma-separated subset (default: all)")
     parser.add_argument("--max-frames", type=int, help="only the first N frames of each clip (smoke tests)")
     parser.add_argument("--redetect", action="store_true", help="re-run detection even if cached")
@@ -60,7 +62,7 @@ def main() -> None:
 
     gt_dir = args.gt_dir.resolve()
     dataset = args.dataset or gt_dir.parent.name
-    run_name = args.run_name or f"rfdetr-{args.size}"
+    run_name = args.run_name or f"rfdetr-{args.size}-tiling-{args.tiling}"
     out = REPO_ROOT / "outputs" / "eval" / dataset / run_name
     sequences = (args.sequences.split(",") if args.sequences
                  else sorted(p.stem for p in gt_dir.glob("*.txt") if (gt_dir / "clips" / f"{p.stem}.mp4").exists()))
@@ -73,8 +75,15 @@ def main() -> None:
         run_dir = out / seq
         print(f"=== {seq}", flush=True)
         t = time.perf_counter()
-        if args.redetect or not (run_dir / "detections.parquet").exists():
-            run_detection(video, run_dir, size=args.size, device=args.device, max_frames=args.max_frames)
+        cached = run_dir / "detect.json"
+        if cached.exists() and not args.redetect:
+            mode = json.loads(cached.read_text()).get("tiling", {}).get("mode", "off")  # old runs: no tiling
+            if mode != args.tiling:
+                print(f"  cached detections used tiling={mode}, requested {args.tiling}: re-detecting", flush=True)
+        if args.redetect or not cached.exists() or \
+                json.loads(cached.read_text()).get("tiling", {}).get("mode", "off") != args.tiling:
+            run_detection(video, run_dir, size=args.size, device=args.device, max_frames=args.max_frames,
+                          tiling=args.tiling)
         detect_s = time.perf_counter() - t
         t = time.perf_counter()
         run_tracking(run_dir)
@@ -120,6 +129,7 @@ def main() -> None:
         "detector": f"rfdetr-{args.size}",
         "device": args.device,
         "max_frames": args.max_frames,
+        "tiling": args.tiling,
         "frame_base": args.frame_base,
         "scored_classes": args.scored_classes,
         "distractor_classes": args.distractor_classes,

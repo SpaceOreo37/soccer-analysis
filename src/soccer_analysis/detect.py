@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 
 from soccer_analysis.tables import DetectionWriter, timing_summary, write_json
+from soccer_analysis.tiling import TILE_MIN_ASPECT, TILE_OVERLAP, predict_tiled, should_tile, tile_grid
 from soccer_analysis.video import iter_frames, video_info
 
 # Only the core-package sizes, which are Apache-2.0 (XL/2XL ship separately in `rfdetr_plus`
@@ -56,7 +57,9 @@ def run_detection(
     device: str = "mps",
     save_threshold: float = SAVE_THRESHOLD,
     max_frames: int | None = None,
+    tiling: str = "auto",
 ) -> Path:
+    """tiling: "auto" (tile frames at least 2:1 wide, e.g. panoramas; not 16:9), "on" or "off"."""
     import rfdetr  # heavy import (torch); keep it inside the function
     import torch
     from rfdetr.assets.coco_classes import COCO_CLASSES
@@ -68,6 +71,9 @@ def run_detection(
 
     info = video_info(video)
     n_frames = min(info.frames, max_frames) if max_frames else info.frames
+    tiles = tile_grid(info.width, info.height) if should_tile(info.width, info.height, tiling) else None
+    if tiles:
+        print(f"  tiling: {len(tiles)} tiles of {tiles[0][2] - tiles[0][0]}x{tiles[0][3] - tiles[0][1]} px", flush=True)
 
     t0 = time.perf_counter()
     model = getattr(rfdetr, RFDETR_SIZES[size])(device=device)
@@ -78,7 +84,10 @@ def run_detection(
     t_prev = time.perf_counter()
     for index, frame in iter_frames(video, max_frames=n_frames):
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)  # OpenCV gives BGR, RF-DETR expects RGB
-        det = model.predict(rgb, threshold=save_threshold, include_source_image=False)
+        if tiles:
+            det = predict_tiled(model, rgb, save_threshold, tiles)
+        else:
+            det = model.predict(rgb, threshold=save_threshold, include_source_image=False)
         keep = np.isin(det.class_id, list(KEEP))
         det = det[keep]
         now = time.perf_counter()
@@ -109,6 +118,13 @@ def run_detection(
             "weights": Path(str(config.pretrain_weights)).name,
             "license": getattr(config, "license", "unknown"),
             "kept_classes": {"person": "COCO 1 'person'", "ball": "COCO 37 'sports ball'"},
+        },
+        "tiling": {
+            "mode": tiling,
+            "enabled": bool(tiles),
+            "tiles": tiles or [],
+            "overlap": TILE_OVERLAP,
+            "min_aspect": TILE_MIN_ASPECT,
         },
         "save_threshold": save_threshold,
         "operating_threshold": dict(OPERATING_THRESHOLD),
