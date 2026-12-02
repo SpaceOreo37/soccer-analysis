@@ -20,6 +20,9 @@ Optional **shirt colour** (appearance.py; `colour=True` in track.py):
    sign of an ID swap: the mean colour of the `COLOUR_WINDOW` described boxes before a frame
    is compared with the mean after it; peaks above `SPLIT_DIST` become cut points.
 6. Joins are only allowed between tracks whose end/start colours are within `LINK_DIST`.
+7. Optional second pass for **long gaps** (`long_gap` > `max_gap`): the same matching for
+   gaps between max_gap and long_gap frames, with its own distance and colour limits; the end
+   speed is only trusted for `LONG_MOMENTUM` frames. Long gaps aren't filled with boxes.
 
 Our own code (Apache-2.0); uses scipy's linear_sum_assignment (BSD).
 """
@@ -39,6 +42,12 @@ INTERPOLATE_GAP = 25  # fill gaps up to this many frames inside a joined track (
 COLOUR_WINDOW = 10    # described boxes averaged on each side of a possible cut / at a track end
 SPLIT_DIST = 0.4      # colour change (Bhattacharyya distance) that splits a track
 LINK_DIST = 0.6       # max colour distance between two tracks that may be joined
+# Second, long-gap pass (gaps of MAX_GAP+1 .. LONG_GAP frames); LONG_GAP = 0 turns it off.
+LONG_GAP = 250       # frames (10 s); tuned on the 8 non-test SoccerTrack clips
+LONG_BASE_DIST = 2.0
+LONG_SPEED_SLACK = 1.0
+LONG_LINK_DIST = 0.6
+LONG_MOMENTUM = 25    # frames of end speed used to predict across a long gap
 
 
 def attach_colour(tracks: pl.DataFrame, appearance: pl.DataFrame) -> pl.DataFrame:
@@ -98,24 +107,17 @@ def _foot(df: pl.DataFrame) -> np.ndarray:
     return np.stack([((df["x1"] + df["x2"]) / 2).to_numpy(), df["y2"].to_numpy()], axis=1)
 
 
-def stitch_tracks(tracks: pl.DataFrame, fps: float, max_gap: int = MAX_GAP, base_dist: float = BASE_DIST,
-                  speed_slack: float = SPEED_SLACK, height_ratio: float = HEIGHT_RATIO,
-                  interpolate_gap: int = INTERPOLATE_GAP, colour_window: int = COLOUR_WINDOW,
-                  split_dist: float = SPLIT_DIST, link_dist: float = LINK_DIST) -> tuple[pl.DataFrame, dict]:
-    """Return (tracks with joined IDs, summary). Input columns: frame, track_id, x1, y1, x2, y2, ...
-    If the input has colour columns (attach_colour), tracks are first split at colour changes
-    and joins are limited to similar colours; the colour columns are dropped from the output."""
+def _find_links(tracks: pl.DataFrame, cols: list[str], fps: float, min_gap: int, max_gap: int, base_dist: float,
+                speed_slack: float, height_ratio: float, link_dist: float, colour_window: int,
+                momentum_frames: int | None) -> dict:
+    """Best one-to-one links {ending track: starting track} for gaps in [min_gap, max_gap] frames.
+
+    The predicted position uses the end speed for at most `momentum_frames` frames (None = the
+    whole gap): over a long gap a player doesn't keep running in a straight line."""
     from soccer_analysis.appearance import bhattacharyya
 
-    if len(tracks) == 0:
-        return tracks.drop(_colour_columns(tracks)), {"links": 0}
-    cols = _colour_columns(tracks)
-    n_cuts = 0
-    if cols:
-        tracks, n_cuts = split_on_colour_change(tracks, colour_window, split_dist)
-    tracks = tracks.sort("track_id", "frame")
     ids, ends, starts, end_col, start_col = [], [], [], [], []
-    for (tid,), g in tracks.group_by("track_id", maintain_order=True):
+    for (tid,), g in tracks.sort("track_id", "frame").group_by("track_id", maintain_order=True):
         if cols:
             has = g.filter(pl.col(cols[0]).is_not_null()).select(cols).to_numpy()
             end_col.append(has[-colour_window:].mean(axis=0) if len(has) else None)
@@ -135,11 +137,11 @@ def stitch_tracks(tracks: pl.DataFrame, fps: float, max_gap: int = MAX_GAP, base
     for i, (f_end, p_end, vel, h_end) in enumerate(ends):
         for j, (f_start, p_start, h_start) in enumerate(starts):
             gap = f_start - f_end
-            if i == j or gap <= 0 or gap > max_gap:
+            if i == j or gap < min_gap or gap > max_gap:
                 continue
             if max(h_end, h_start) / max(min(h_end, h_start), 1e-6) > height_ratio:
                 continue
-            predicted = p_end + vel * gap
+            predicted = p_end + vel * (gap if momentum_frames is None else min(gap, momentum_frames))
             dist = np.linalg.norm(p_start - predicted) / ((h_end + h_start) / 2)
             if dist > base_dist + speed_slack * gap / fps:
                 continue
@@ -158,11 +160,16 @@ def stitch_tracks(tracks: pl.DataFrame, fps: float, max_gap: int = MAX_GAP, base
         for a, b in zip(r, c):
             if np.isfinite(sub[a, b]):
                 links[ids[ri[a]]] = ids[ci[b]]
+    return links
 
-    # Follow chains: every track gets the ID of the first track in its chain.
+
+def _apply_links(tracks: pl.DataFrame, links: dict) -> pl.DataFrame:
+    """Follow chains: every track gets the ID of the first track in its chain."""
+    if not links:
+        return tracks
     has_prev = set(links.values())
     new_id = {}
-    for tid in ids:
+    for tid in tracks["track_id"].unique().to_list():
         if tid in has_prev:
             continue
         cur = tid
@@ -171,14 +178,47 @@ def stitch_tracks(tracks: pl.DataFrame, fps: float, max_gap: int = MAX_GAP, base
             if cur not in links:
                 break
             cur = links[cur]
-    out = tracks.drop(cols).with_columns(pl.col("track_id").replace_strict(new_id))
+    return tracks.with_columns(pl.col("track_id").replace_strict(new_id))
+
+
+def stitch_tracks(tracks: pl.DataFrame, fps: float, max_gap: int = MAX_GAP, base_dist: float = BASE_DIST,
+                  speed_slack: float = SPEED_SLACK, height_ratio: float = HEIGHT_RATIO,
+                  interpolate_gap: int = INTERPOLATE_GAP, colour_window: int = COLOUR_WINDOW,
+                  split_dist: float = SPLIT_DIST, link_dist: float = LINK_DIST,
+                  long_gap: int = LONG_GAP, long_base_dist: float = LONG_BASE_DIST,
+                  long_speed_slack: float = LONG_SPEED_SLACK, long_link_dist: float = LONG_LINK_DIST,
+                  long_momentum: int = LONG_MOMENTUM) -> tuple[pl.DataFrame, dict]:
+    """Return (tracks with joined IDs, summary). Input columns: frame, track_id, x1, y1, x2, y2, ...
+    If the input has colour columns (attach_colour), tracks are first split at colour changes
+    and joins are limited to similar colours; the colour columns are dropped from the output.
+    A second pass (if long_gap > max_gap) joins gaps of max_gap+1 .. long_gap frames."""
+    if len(tracks) == 0:
+        return tracks.drop(_colour_columns(tracks)), {"links": 0}
+    cols = _colour_columns(tracks)
+    n_cuts = 0
+    if cols:
+        tracks, n_cuts = split_on_colour_change(tracks, colour_window, split_dist)
+    n_before = int(tracks["track_id"].n_unique())
+    links = _find_links(tracks, cols, fps, 1, max_gap, base_dist, speed_slack, height_ratio, link_dist,
+                        colour_window, momentum_frames=None)
+    tracks = _apply_links(tracks, links)
+    long_links = {}
+    if long_gap > max_gap:
+        long_links = _find_links(tracks, cols, fps, max_gap + 1, long_gap, long_base_dist, long_speed_slack,
+                                 height_ratio, long_link_dist, colour_window, momentum_frames=long_momentum)
+        tracks = _apply_links(tracks, long_links)
+    out = tracks.drop(cols)
 
     filled = 0
-    if interpolate_gap > 0 and links:
+    if interpolate_gap > 0 and (links or long_links):
         out, filled = _interpolate(out, interpolate_gap)
-    summary = {"links": len(links), "tracks_before": n, "tracks_after": int(out["track_id"].n_unique()),
+    summary = {"links": len(links), "long_links": len(long_links), "tracks_before": n_before,
+               "tracks_after": int(out["track_id"].n_unique()),
                "interpolated_boxes": filled, "max_gap": max_gap, "base_dist": base_dist,
                "speed_slack": speed_slack, "height_ratio": height_ratio, "interpolate_gap": interpolate_gap,
+               "long_gap": long_gap,
+               **({"long_base_dist": long_base_dist, "long_speed_slack": long_speed_slack,
+                   "long_link_dist": long_link_dist, "long_momentum": long_momentum} if long_gap > max_gap else {}),
                "colour": bool(cols), "colour_cuts": n_cuts,
                **({"colour_window": colour_window, "split_dist": split_dist, "link_dist": link_dist} if cols else {})}
     return out.sort("frame", "track_id"), summary

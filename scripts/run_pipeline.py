@@ -3,7 +3,7 @@
 Stages (each reads the previous stage's files, so any stage can be re-run on its own):
     detect  RF-DETR -> detect.json, frames.parquet, detections.parquet
     appearance  shirt-colour histograms per person box -> appearance.parquet (needs the video; runs
-            automatically with --colour when detections are new or the file is missing)
+            automatically (colour matching is on by default) when detections are new or the file is missing)
     track   OC-SORT + stitching (default) on saved detections -> track.json, tracks.parquet
     render  annotated.mp4 drawn from the saved files
 
@@ -47,8 +47,9 @@ def main() -> None:
                         help=f"default {DEFAULT_TRACKER} (+ its tuned settings); bytetrack was the earlier default")
     parser.add_argument("--tracker-args", type=json.loads, default=None,
                         help='extra tracker settings as JSON, e.g. \'{"lost_track_buffer": 150, "iou": "giou"}\'')
-    parser.add_argument("--colour", action="store_true",
-                        help="use shirt colours (appearance.parquet) when stitching: split swaps, colour-checked joins")
+    parser.add_argument("--colour", action=argparse.BooleanOptionalAction, default=True,
+                        help="use shirt colours (appearance stage) when stitching: split swaps, colour-checked joins; "
+                             "on by default, --no-colour to turn off")
     parser.add_argument("--stitch", action=argparse.BooleanOptionalAction, default=True,
                         help="re-join broken tracks afterwards (stitch.py); on by default, --no-stitch to turn off")
     parser.add_argument("--pitch", type=Path,
@@ -71,7 +72,7 @@ def main() -> None:
         timing = json.loads((run_dir / "detect.json").read_text())["timing"]
         print(f"detect: {time.perf_counter() - t:.1f} s | burst {timing.get('burst_fps')} fps | "
               f"sustained {timing.get('sustained_fps')} fps")
-    if "appearance" in stages or (args.colour and "track" in stages and
+    if "appearance" in stages or (args.colour and args.stitch and "track" in stages and
                                   ("detect" in stages or not (run_dir / "appearance.parquet").exists())):
         t = time.perf_counter()
         run_appearance(source, run_dir)

@@ -642,3 +642,26 @@ See `docs/pitch-keypoints.md`.
 - Limits: colour can't separate **teammates**; 84 / 176 IDs remain for 22 players. Next ideas:
   stitch across longer gaps with team colour as the main constraint, a permissively licensed
   re-ID model (per-player appearance), or jersey numbers (Phase 3).
+
+## 2026-12-02: Colour matching on by default + long-gap re-joining
+
+- **Shirt colours are now on by default** (owner's decision). evaluate_mot computes the
+  appearance stage itself when it's missing (like run_pipeline). The default reproduces test
+  37.752; `--tracker bytetrack --no-stitch` still reproduces 33.667.
+- **Diagnosis before building:** on the 8 tuning clips, 90% of the remaining ID changes happen
+  while the old track is still running (51% swaps to another labelled player, 29% flicker
+  between two tracks on one player). Only ~8% are gaps longer than 2 s, so long-gap re-joining
+  can fix at most a small share of ID changes, but each fix joins long pieces, which helps
+  IDF1/AssA.
+- **`stitch.py` refactor:** link finding is now a helper used by two passes. The second pass
+  covers gaps of 51..`long_gap` frames with its own distance limit, end speed trusted for 1 s
+  only, colour limit 0.6, no gap filling. With the pass off, results are identical (37.752).
+- **Tuning (8 clips, base 41.27):** 125 frames 41.54, **250: 41.90**, 375: 41.71, 500: 41.54; speed
+  slack and colour limit barely matter; base distance 2.0 gave 41.97 → chosen (250 frames, 2.0).
+- **Test (once): HOTA 37.8 → 39.4**, IDF1 39.1 → 43.1, AssA 23.5 → 25.7, ID switches 541 → 492;
+  track IDs 84 → 49 (M7) and 176 → 72 (M9) for 22 players. Mac only, no PC time.
+- Smoke test: default run_pipeline on the 20 s clip (appearance → track → render) works: 30 IDs.
+- **Test split progress (all permissive, no training yet):** 19.3 → 30.1 (tiling) → 33.7 (pitch
+  filter) → 36.3 (OC-SORT + stitching) → 37.8 (shirt colours) → **39.4** (long-gap re-joining).
+- Next ideas for swaps/flicker: merge two tracks that take turns on one player (overlap-aware
+  stitching), per-player appearance (a permissively licensed re-ID model), or jersey numbers.

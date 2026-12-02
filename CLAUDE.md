@@ -193,13 +193,16 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   default is `--tracker bytetrack --no-stitch` (reproduces old scores exactly). evaluate_mot run
   names get `-pitch`, `-<tracker>`, `-stitch`, `-colour` suffixes; detections stay cached in the
   base folder `rfdetr-<size>-tiling-<mode>/` and are copied in.
-- **Shirt colours (`--colour`, optional):** `appearance.py` (stage, needs the video; CPU, ~460 fps
+- **Shirt colours (default since 2026-12-01; `--no-colour` to turn off):** `appearance.py` (stage, needs the video; CPU, ~460 fps
   on a 1080p clip on the Mac, 45–99 fps per SoccerTrack clip on gladiator) writes
-  `appearance.parquet` (28-bin shirt-colour histogram per person box ≥ 0.5). run_pipeline runs it
-  automatically with `--colour`; `scripts/extract_appearance.py` does it for eval folders (on
+  `appearance.parquet` (28-bin shirt-colour histogram per person box ≥ 0.5). run_pipeline and
+  evaluate_mot run it automatically when it's missing; `scripts/extract_appearance.py` does it for eval folders (on
   gladiator; all 10 SoccerTrack clips in ~4 min). Stitching then cuts tracks where the colour
   changes (`SPLIT_DIST` 0.4) and only joins tracks with similar colours (`LINK_DIST` 0.6), tuned on
-  the 8 non-test clips. Test HOTA 36.3 → 37.8. SoccerTrack appearance files are cached in
+  the 8 non-test clips. Test HOTA 36.3 → 37.8.
+- **Long-gap re-joining (default since 2026-12-02):** a second stitching pass joins gaps of
+  2–10 s (`LONG_GAP` 250 frames, `LONG_BASE_DIST` 2.0 box heights, colour limit 0.6, no gap
+  filling; `"long_gap": 0` in `--stitch-args` turns it off). Test HOTA 37.8 → 39.4. SoccerTrack appearance files are cached in
   `outputs/eval/soccertrack-v2/rfdetr-medium-tiling-auto/<seq>/` on both machines. Motion-only trackers run on
   saved detections, so tracker experiments run on the Mac in about a minute; `enable_cmc` is off
   (needs frames).
@@ -309,7 +312,9 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   **+ pitch filter: test HOTA 33.3, MOTA 59.8** (false boxes halved, 99.3–99.5% of labelled
   players kept). Outlines now come from the dataset's keypoints for all 10 clips (test 33.7).
   **+ OC-SORT + stitching: test HOTA 36.3** (IDF1 37.4, ID switches −60%). ID keeping (AssA ~22)
-  is still the weakest part. **+ shirt colours (`--colour`): test HOTA 37.8** (AssA 23.5).
+  is still the weakest part. **+ shirt colours: test 37.8; + long-gap re-joining: test HOTA 39.4**
+  (AssA 25.7, IDF1 43.1; current default). Remaining ID errors are mostly swaps between nearby
+  players (often teammates) and two tracks flickering on one player.
   See `docs/eval-results.md`.
 - Scoring library: `trackers.eval` (Apache-2.0, TrackEval port). Always sanity-check new
   datasets: frame base (0 vs 1) and a self-score of 100.

@@ -6,6 +6,8 @@ OC-SORT is like ByteTrack below but corrects its motion model with the actual de
 after an occlusion ("observation-centric"), so tracks survive players crossing better; it uses
 only detections at or above the operating threshold (no low-confidence second pass).
 Other trackers: `tracker="bytetrack" | "cbiou" | "botsort" | "sort"`.
+Stitching uses **shirt colours** by default (`colour=True`, decided 2026-12-01): it needs
+<run_dir>/appearance.parquet from the appearance stage (appearance.py), which needs the video.
 
 Input:  <run_dir>/detect.json + detections.parquet (from any detector: RF-DETR or the YOLO
         baseline export; that's what lets us compare detectors with the *same* tracker).
@@ -67,7 +69,7 @@ def run_tracking(
     tracker_args: dict | None = None,
     stitch: bool = True,
     stitch_args: dict | None = None,
-    colour: bool = False,
+    colour: bool = True,
 ) -> Path:
     """`tracker`: a key of TRACKERS. `tracker_args`: extra constructor arguments that override
     the defaults below (e.g. {"lost_track_buffer": 125})."""

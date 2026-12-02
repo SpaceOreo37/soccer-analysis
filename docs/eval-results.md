@@ -248,5 +248,38 @@ Per clip: M7 HOTA 39.6 → 41.4; M9 32.5 → 33.6. Colour cuts: 117 (M7), 53 (M9
 Still 84 (M7) / 176 (M9) track IDs for 22 players: colour can't tell **teammates** apart,
 and most remaining breaks are long gaps the stitcher doesn't bridge.
 
+### 2026-12-02: + long-gap re-joining (test split scored once)
+
+**Diagnosis first** (8 tuning clips, current default): of 3,405 remaining ID changes, only 10%
+are gaps (old track ended before the new one started), and only ~8% are gaps longer than the
+2 s the first stitching pass covers. The other **90% happen while the old track is still
+running**: 51% swaps (the old ID moves to another labelled player within 2 s), 29% flicker
+(the player returns to the old ID within 2 s: two tracks taking turns on one player), 13% the
+old ID ends soon after, 7% the old ID lives on matching nobody.
+
+**Second stitching pass** for gaps of 51 .. `long_gap` frames: same matching, own distance
+limit (`long_base_dist` + `long_speed_slack` × gap seconds, in box heights), end speed trusted
+for only 1 s, colour limit 0.6, no gap filling. Tuning clips (base 41.27):
+
+| long_gap (frames) | HOTA | AssA | IDF1 | ID switches | track IDs |
+|---|---|---|---|---|---|
+| off | 41.27 | 27.9 | 42.5 | 2,264 | 1,032 |
+| 125 | 41.54 | 28.3 | 44.0 | 2,158 | 727 |
+| 250 | 41.90 | 28.7 | 45.8 | 2,120 | 527 |
+| **250, base distance 2.0 (chosen)** | **41.97** | **28.8** | **45.9** | **2,112** | 505 |
+| 375 | 41.71 | 28.5 | 45.9 | 2,133 | 445 |
+| 500 | 41.54 | 28.3 | 45.7 | 2,134 | 382 |
+
+(Speed slack 0.5 / 2.0 and colour limit 0.45 at 250 frames: all within 0.05 HOTA.)
+
+| Test (M7 + M9) | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|---|
+| + shirt colours | 37.8 | 60.9 | 23.5 | 73.5 | 39.1 | 541 | 21,142 | 47,859 |
+| **+ long-gap re-joining** | **39.4** | 60.8 | **25.7** | 73.6 | **43.1** | **492** | 21,142 | 47,859 |
+
+Per clip: M7 HOTA 41.4 → 42.2 (track IDs 84 → 49); M9 33.6 → 36.2 (176 → 72). 35 (M7) and 104
+(M9) long joins.
+
 **Summary of the test split so far:** baseline 19.3 → tiling 30.1 → pitch filter 33.7 →
-OC-SORT + stitching 36.3 → shirt colours **37.8**.
+OC-SORT + stitching 36.3 → shirt colours 37.8 → long-gap re-joining **39.4**.
+Remaining: swaps between nearby players (mostly teammates, same colours) and flicker.
