@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -49,6 +50,12 @@ def main() -> None:
     parser.add_argument("--run-name", help="default: rfdetr-<size>-tiling-<mode>")
     parser.add_argument("--tiling", choices=["auto", "on", "off"], default="auto",
                         help="auto: tile very wide frames (>= 2:1, e.g. panoramas), not 16:9 video")
+    parser.add_argument("--pitch-dir", type=Path,
+                        help="folder with <seq>.json pitch outlines (configs/pitch/<dataset>): drop people off "
+                             "the pitch before tracking; run name gets '-pitch'")
+    parser.add_argument("--detections-from",
+                        help="reuse cached detections from this run name (default with --pitch-dir: the same run "
+                             "without '-pitch'), so only tracking + scoring re-run")
     parser.add_argument("--sequences", help="comma-separated subset (default: all)")
     parser.add_argument("--max-frames", type=int, help="only the first N frames of each clip (smoke tests)")
     parser.add_argument("--redetect", action="store_true", help="re-run detection even if cached")
@@ -62,12 +69,18 @@ def main() -> None:
 
     gt_dir = args.gt_dir.resolve()
     dataset = args.dataset or gt_dir.parent.name
-    run_name = args.run_name or f"rfdetr-{args.size}-tiling-{args.tiling}"
+    base_name = f"rfdetr-{args.size}-tiling-{args.tiling}"
+    run_name = args.run_name or (f"{base_name}-pitch" if args.pitch_dir else base_name)
+    detections_from = args.detections_from or (base_name if args.pitch_dir else None)
     out = REPO_ROOT / "outputs" / "eval" / dataset / run_name
     sequences = (args.sequences.split(",") if args.sequences
                  else sorted(p.stem for p in gt_dir.glob("*.txt") if (gt_dir / "clips" / f"{p.stem}.mp4").exists()))
     if not sequences:
         raise SystemExit(f"No <seq>.txt with a matching clips/<seq>.mp4 in {gt_dir}")
+    if args.pitch_dir:  # fail early rather than silently scoring some clips unfiltered
+        missing = [s for s in sequences if not (args.pitch_dir / f"{s}.json").exists()]
+        if missing:
+            raise SystemExit(f"No pitch outline in {args.pitch_dir} for: {', '.join(missing)}")
 
     timings: dict[str, dict[str, float]] = {}
     for seq in sequences:
@@ -76,6 +89,12 @@ def main() -> None:
         print(f"=== {seq}", flush=True)
         t = time.perf_counter()
         cached = run_dir / "detect.json"
+        source = out.parent / detections_from / seq if detections_from else None
+        if not cached.exists() and not args.redetect and source and (source / "detect.json").exists():
+            run_dir.mkdir(parents=True, exist_ok=True)
+            for name in ("detect.json", "frames.parquet", "detections.parquet"):
+                shutil.copy2(source / name, run_dir / name)
+            print(f"  reusing detections from {detections_from}", flush=True)
         if cached.exists() and not args.redetect:
             mode = json.loads(cached.read_text()).get("tiling", {}).get("mode", "off")  # old runs: no tiling
             if mode != args.tiling:
@@ -86,7 +105,7 @@ def main() -> None:
                           tiling=args.tiling)
         detect_s = time.perf_counter() - t
         t = time.perf_counter()
-        run_tracking(run_dir)
+        run_tracking(run_dir, pitch=args.pitch_dir / f"{seq}.json" if args.pitch_dir else None)
         track_s = time.perf_counter() - t
 
         n = frames_processed(run_dir)
@@ -130,6 +149,8 @@ def main() -> None:
         "device": args.device,
         "max_frames": args.max_frames,
         "tiling": args.tiling,
+        "pitch_dir": str(args.pitch_dir) if args.pitch_dir else None,
+        "detections_from": detections_from,
         "frame_base": args.frame_base,
         "scored_classes": args.scored_classes,
         "distractor_classes": args.distractor_classes,

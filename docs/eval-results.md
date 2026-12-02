@@ -21,7 +21,10 @@ All scores are 0–100 (higher is better), except ID switches, FP and FN (lower 
 Computed with Roboflow `trackers.eval` (Apache-2.0, a port of TrackEval) via
 `scripts/evaluate_mot.py`.
 
-## SoccerTrack v2 `mot/` (10 × 4-min panoramic clips, 4096×1080, 25 fps)
+## SoccerTrack v2 `mot/` (10 × 4-min panoramic clips, 25 fps)
+
+Resolution: 8 clips are 4096×1080 (132877: 4096×1084); 117092 is 3840×1906 and 132831 (M9) is
+3840×1504. The two taller clips get fewer, larger tiles (3 instead of 5), so less zoom.
 
 Data: SoccerTrack v2 v1.2 (CC BY 4.0; see `attributions.md`). Ground truth: all 22 players
 (incl. goalkeepers) in every frame; **no ball, no referees**. Splits from the SoccerTrack
@@ -121,6 +124,35 @@ Same settings as the tiled test run above. Background job on gladiator: the 8 ne
   (117092, 117093, 118578, 132831, 132877) are the ones with >110k false boxes, i.e. many
   non-players visible (benches, staff, referees). Keeping only people on the pitch should help
   MOTA most.
-- Validation split (M2 + M10) not re-scored separately yet; from the per-clip numbers it is
-  roughly HOTA 33 (baseline 21.5). Re-score with `--sequences 117093,132877 --tag val` (~1 min,
-  detections cached).
+- Validation split (M2 + M10), re-scored from the cached detections:
+
+| Validation (M2 + M10) | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|---|
+| Baseline (no tiling) | 21.5 | 31.7 | 14.9 | 9.6 | 23.8 | 1,524 | 129,749 | 105,978 |
+| **Tiling** | **33.8** | **41.0** | **27.9** | 2.3 | **31.5** | **987** | 243,575 | **11,984** |
+
+### 2026-12-01: + pitch filter (test split only)
+
+Same detections as the tiled run (reused, not re-detected); before tracking, person boxes whose
+**foot point** (bottom-centre) is outside the pitch outline are removed. Allowed margin outside
+the line: 0.2 × box height (min 4 px), chosen up front, **not tuned on the test clips**. The
+outlines are hand-marked once per camera along the outer white lines
+(`configs/pitch/soccertrack-v2/<seq>.json`, `src/soccer_analysis/pitch.py`). Scored on the
+Mac (tracking + scoring only, ~17 s; the Mac reproduces the PC's tiled score exactly, 30.094).
+
+| Test (M7 + M9) | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|---|
+| Baseline (no tiling) | 19.3 | 33.8 | 11.2 | 19.3 | 21.6 | 1,557 | 104,233 | 106,364 |
+| Tiling | 30.1 | 45.7 | 20.0 | 30.4 | 28.4 | 1,361 | 158,083 | 23,579 |
+| **Tiling + pitch filter** | **33.3** | **55.7** | 20.0 | **59.8** | **32.3** | 1,394 | **79,689** | 24,699 |
+
+Per clip: M7 HOTA 34.1 → 34.2 (MOTA 59.9 → 61.7); **M9 HOTA 26.6 → 32.1 (MOTA 0.9 → 57.8)**.
+
+- **False boxes halved** (158k → 80k). The filter removed 21% of person detections in M7 and
+  55% in M9 (M9 has benches, a practice area and a coach on the near side).
+- **It keeps 99.3% (M7) / 99.5% (M9) of labelled players.** The few lost are at the lines:
+  a corner kick at M7's near-left corner, throw-ins, and a stretch on M9's far touchline. Misses
+  rose by 1,120 (+5%).
+- HOTA gains less than MOTA because **ID keeping (AssA 20) is unchanged**: that's now the
+  biggest weakness.
+- Not yet done: outlines for the other 8 clips (needed before a full 10-clip run).

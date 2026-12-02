@@ -17,6 +17,10 @@ referee) run NMS per class, so one person can come out as two boxes once we rela
 "person"; the tracker would then flip that person between two IDs. RF-DETR (a set-prediction
 model) doesn't produce such duplicates, so for it this is a no-op.
 
+Optional pitch filter (`pitch=`, see pitch.py): person boxes whose foot point is outside the
+pitch outline (+ a small margin) are removed before tracking, so benches, coaches and
+spectators never become tracks.
+
 The ball is not tracked here. A tiny, fast ball needs a different approach (later phase).
 """
 
@@ -39,6 +43,7 @@ def run_tracking(
     minimum_consecutive_frames: int = 2,
     minimum_iou_threshold: float = 0.1,
     dedupe_iou: float = 0.7,
+    pitch: Path | None = None,
 ) -> Path:
     import supervision as sv
     from trackers import ByteTrackTracker
@@ -62,6 +67,21 @@ def run_tracking(
 
     persons = read_detections(run_dir).filter(pl.col("label") == "person")
     per_frame = boxes_by_frame(persons, n_frames)
+
+    pitch_info = None
+    if pitch is not None:
+        from soccer_analysis.pitch import MARGIN_FRAC, MIN_MARGIN_PX, check_size, load_pitch, on_pitch
+        outline = load_pitch(pitch)
+        check_size(outline, detect["video"]["width"], detect["video"]["height"], pitch)
+        removed = 0
+        filtered = []
+        for xyxy, conf, extra in per_frame:
+            keep = on_pitch(xyxy, outline["polygon"])
+            removed += int((~keep).sum())
+            filtered.append((xyxy[keep], conf[keep], None if extra is None else extra[keep]))
+        per_frame = filtered
+        pitch_info = {"file": str(pitch), "margin_frac": MARGIN_FRAC, "min_margin_px": MIN_MARGIN_PX,
+                      "boxes_removed": removed, "boxes_in": len(persons)}
 
     rows: list[pl.DataFrame] = []
     t0 = time.perf_counter()
@@ -99,6 +119,7 @@ def run_tracking(
         "config": config,
         "input": "detections.parquet (label == 'person')",
         "dedupe_iou": dedupe_iou,
+        "pitch_filter": pitch_info,
         "unique_track_ids": int(tracks["track_id"].n_unique()) if len(tracks) else 0,
         "seconds": round(seconds, 2),
         "versions": {p: version(p) for p in ("trackers", "supervision")},

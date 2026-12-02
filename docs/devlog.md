@@ -546,3 +546,35 @@ See `docs/pitch-keypoints.md`.
 - The harmless stderr warning "Model is not optimized for inference" appears once per clip
   (RF-DETR suggests building an optimized inference predictor; might speed detection up, untested).
 - Next: keep only people on the pitch (false boxes are now 8× the misses).
+
+## 2026-12-01 (evening): Validation re-score + pitch filter
+
+### Validation split with tiling
+- Re-scored M2 + M10 from cached detections (background job, 41 s): **HOTA 21.5 → 33.8**,
+  IDF1 23.8 → 31.5, misses 106k → 12k, but false boxes 130k → 244k (MOTA 9.6 → 2.3).
+
+### Clip resolutions (correction)
+- Not every clip is 4096×1080: 117092 is 3840×1906 and 132831 (M9) is 3840×1504 (132877 is
+  4096×1084). Those two get 3 larger tiles instead of 5, so less zoom, and they're the two
+  hardest clips. Idea for later: cap the tile size (e.g. ≤ 1080 px, two rows) for tall frames.
+
+### Pitch filter (`src/soccer_analysis/pitch.py`, `configs/pitch/soccertrack-v2/`)
+- Looked at frames first. A "green = pitch" mask won't work: the grass runs well past the
+  lines, and people stand on it (coach on the touchline, benches, kids in a practice area with
+  its own white lines), plus huge white logos on the grass ("University of Tsukuba") would fool
+  an automatic white-line finder. So for a **fixed camera** the outline is hand-marked once
+  along the outer white lines (like calibrating the camera): 19–23 points per clip, checked by
+  drawing it over frames from different minutes. Only the 2 test clips have outlines so far.
+- Rule: keep a person if their foot point is inside, or outside by ≤ 0.2 × box height
+  (min 4 px; scales with distance; allows throw-ins). Margin picked before scoring, not tuned.
+  Filtering happens before ByteTrack, so off-pitch people never become tracks.
+- `evaluate_mot.py --pitch-dir` reuses the cached detections (`--detections-from`), so trying
+  the filter is tracking + scoring only: **17 s on the Mac** for both test clips. Checked the
+  Mac reproduces the PC's tiled score exactly (30.094).
+- **Test: HOTA 30.1 → 33.3, MOTA 30.4 → 59.8, IDF1 28.4 → 32.3; false boxes 158k → 80k**,
+  misses 23.6k → 24.7k. M9 gains most (HOTA 26.6 → 32.1, MOTA 0.9 → 57.8); M7 barely changes
+  (its false boxes are mostly on the pitch).
+- Labelled players kept: 99.3% (M7), 99.5% (M9). Lost ones: a corner kick at the corner flag,
+  throw-ins, a stretch on M9's far touchline.
+- Remaining weak spot: **ID keeping (AssA 20, ~700 ID switches per clip)**. Remaining false
+  boxes are referees on the pitch, loose/duplicate boxes, and people right on the lines.

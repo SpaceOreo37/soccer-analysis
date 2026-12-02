@@ -85,6 +85,8 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   evaluate.py          MOT export + HOTA/MOTA/IDF1 scoring (trackers.eval)
   tiling.py            automatic tiling of very wide frames (>= 2:1) before detection
   stats.py             label-free metrics (persons/frame, ball rate, track fragmentation, ID breaks)
+  pitch.py             pitch filter: drop people whose foot point is outside a pitch outline (fixed camera)
+configs/pitch/         hand-marked pitch outlines (JSON polygons), e.g. soccertrack-v2/<seq>.json (committed)
 baseline/              pyproject.toml + uv.lock for the separate YOLO baseline environment
 scripts/               runnable entry points
   run_pipeline.py      OUR pipeline on a video, stage by stage (main env)
@@ -179,6 +181,12 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   16:9 video (Veo) is **not** tiled. `--tiling auto|on|off` (`tiling.py`, recorded in
   `detect.json`). About 2.5× slower per frame. Forcing `on` for 16:9 (2 tiles) found more people
   (22.8 vs 17.6 per frame on the 20 s clip), worth testing on Veo footage later.
+- **Pitch filter (optional, fixed cameras):** `--pitch configs/pitch/<...>.json` (run_pipeline) or
+  `--pitch-dir configs/pitch/<dataset>` (evaluate_mot; run name gets `-pitch` and reuses the
+  cached detections of the run without it). Before tracking, person boxes whose foot point
+  (bottom-centre) is outside the hand-marked outline by more than 0.2 × box height are dropped
+  (`pitch.py`). Outlines follow the **outer white lines**, not the grass: grass often extends
+  past the lines (benches, logos, practice areas). Veo follow-cam needs per-frame outlines (Phase 3).
 - Only persons are tracked. **Ball: at most one per frame**, the most confident box at or above
   the ball threshold (`ball.py`, `best_ball_per_frame`), used by rendering and stats. The raw
   `detections.parquet` keeps every candidate. Later: pick the ball using where it was in
@@ -254,7 +262,7 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
 
 ## Evaluation against labelled data (SoccerTrack v2)
 - **Data (on gladiator only):** `D:\dev\soccer-analysis\data\soccertrack-v2\mot\`. 10 × 4-min
-  **panoramic** clips (4096×1080, 25 fps) + MOT ground truth (`frame,id,x,y,w,h,-1,...`,
+  **panoramic** clips (25 fps; 8 at ~4096×1080, 117092 at 3840×1906, 132831/M9 at 3840×1504) + MOT ground truth (`frame,id,x,y,w,h,-1,...`,
   **0-based frames**, all 22 players incl. goalkeepers, **no ball, no referees**). CC BY 4.0:
   attribution in `docs/attributions.md`. The Hugging Face token is read-only and stored only on
   gladiator (`hf auth login`); never ask the owner to paste it into chat.
@@ -272,8 +280,11 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   MOTA 19.3, IDF1 21.6). Causes: loose boxes from squashing the panorama to 576×576, 127 IDs
   for 22 players, far-side misses. **With automatic tiling: test HOTA 30.1** (MOTA 30.4,
   IDF1 28.4; misses −78%, but false boxes +52%, mostly non-players off the pitch/referees);
-  **all 10 clips 18.4 → 29.6** (2026-12-01), every clip improved.
-  Next: keep only people on the pitch. See `docs/eval-results.md`.
+  **all 10 clips 18.4 → 29.6**, val 21.5 → 33.8 (2026-12-01), every clip improved.
+  **+ pitch filter: test HOTA 33.3, MOTA 59.8** (false boxes halved, 99.3–99.5% of labelled
+  players kept). Outlines exist only for the 2 test clips so far. ID keeping (AssA 20) is now
+  the weakest part.
+  See `docs/eval-results.md`.
 - Scoring library: `trackers.eval` (Apache-2.0, TrackEval port). Always sanity-check new
   datasets: frame base (0 vs 1) and a self-score of 100.
 - AMD's docs say ROCm 7.2.1 on Windows has **no ML training support**. Plan training elsewhere.

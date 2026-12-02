@@ -39,6 +39,8 @@ def main() -> None:
     parser.add_argument("--run-name", help="default: rfdetr-<size>")
     parser.add_argument("--stages", default=",".join(STAGES), help=f"comma-separated subset of {STAGES}")
     parser.add_argument("--max-frames", type=int, help="only the first N frames (smoke tests)")
+    parser.add_argument("--pitch", type=Path,
+                        help="pitch outline JSON for a fixed camera (configs/pitch/...): drop people off the pitch")
     parser.add_argument("--tiling", choices=["auto", "on", "off"], default="auto",
                         help="auto: tile very wide frames (>= 2:1, e.g. panoramas), not 16:9 video")
     args = parser.parse_args()
@@ -59,7 +61,7 @@ def main() -> None:
               f"sustained {timing.get('sustained_fps')} fps")
     if "track" in stages:
         t = time.perf_counter()
-        run_tracking(run_dir)
+        run_tracking(run_dir, pitch=args.pitch)
         print(f"track:  {time.perf_counter() - t:.1f} s")
     if "render" in stages:
         t = time.perf_counter()

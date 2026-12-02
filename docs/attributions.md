@@ -29,7 +29,7 @@ download, what we used it for, and what we changed.
 - **Access gate:** Hugging Face "auto" gate: access is granted automatically after the account
   agrees to share its contact information with the dataset authors. No extra license terms
   are shown beyond CC BY 4.0. Downloaded with a read-only token stored only on gladiator.
-- **What we use:** the `mot/` folder only: 10 four-minute clips (4096x1080, 25 fps) and their
+- **What we use:** the `mot/` folder only: 10 four-minute clips (mostly 4096x1080; two at 3840 wide, 25 fps) and their
   bounding-box ground truth (`frame,id,x,y,w,h,-1,-1,-1,-1`, 22 players incl. goalkeepers per
   frame, no ball, no referees). `mot/README.md` says the ground truth comes from the
   SoccerTrack Challenge 2025 organisers (MMSports 2025).
@@ -38,5 +38,8 @@ download, what we used it for, and what we changed.
 - **Changes we make:** for scoring, copies of the ground-truth files are cut to the frames we
   processed, and the empty class/confidence columns (`-1`) are set to 1 so that every labelled
   box is scored. The original files are not modified or redistributed.
+  We also hand-marked **pitch outlines** (polygons in image pixels along the white lines) on
+  frames of the clips; they're committed in `configs/pitch/soccertrack-v2/` (our own
+  annotations, coordinates only, no images).
 - **Citation:** cite the SoccerTrack v2 paper (arXiv:2508.01802; final citation "to be added"
   by the authors) when publishing results.
