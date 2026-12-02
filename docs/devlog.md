@@ -533,3 +533,16 @@ See `docs/pitch-keypoints.md`.
 - The full 10-clip tiled evaluation. The owner starts it in the morning:
   `uv run python scripts/remote_job.py start eval-all -- scripts/evaluate_mot.py --gt-dir data/soccertrack-v2/mot --frame-base 0 --tag all`.
   It reuses tonight's cached tiled detections for the 2 test clips, so ~8 clips ≈ 1 h 40 min.
+
+## 2026-12-01: Full tiled evaluation (all 10 SoccerTrack v2 clips)
+
+- The PC was off in the morning (Tailscale "last seen 13 h ago"); it came online in the
+  afternoon and I started `eval-all` as a background job at 15:41 (PC time). It finished at
+  17:32, exit code 0. The 8 new clips took ~14 min each (~7.1 fps tiled); the 2 test clips
+  reused cached detections. Background jobs worked as designed: no babysitting needed.
+- **All 10 clips: HOTA 18.4 → 29.6**, MOTA 7.3 → 20.3, IDF1 19.3 → 27.4, misses 596k → 113k,
+  false boxes 616k → 930k, ID switches 9.1k → 6.7k, players mostly tracked 30 → 197 of 220.
+  Every clip improved. Per-clip table in `docs/eval-results.md`.
+- The harmless stderr warning "Model is not optimized for inference" appears once per clip
+  (RF-DETR suggests building an optimized inference predictor; might speed detection up, untested).
+- Next: keep only people on the pitch (false boxes are now 8× the misses).

@@ -87,3 +87,40 @@ for most of the clip: 6 → 39 (of 44); players mostly lost: 3 → 0.
   camera one polygon per match, for Veo a per-frame homography in Phase 3).
 - Recognise referees (team/role classification).
 - Improve tracking (re-ID / longer track memory).
+
+### 2026-12-01: + automatic tiling, all 10 clips
+
+Same settings as the tiled test run above. Background job on gladiator: the 8 new clips took
+1 h 51 min (~14 min per 4-min clip, **~7.1 fps**); the 2 test clips reused cached detections.
+
+| All 10 clips | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN | Mostly tracked | Mostly lost |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Baseline (no tiling) | 18.4 | 30.7 | 11.3 | 7.3 | 19.3 | 9,142 | 616,060 | 595,642 | 30 | 19 |
+| **Tiling** | **29.6** | **43.1** | **20.5** | **20.3** | **27.4** | **6,693** | 929,620 | **112,808** | **197** | **0** |
+
+(Mostly tracked / lost: of 220 labelled players, 22 per clip.)
+
+| Clip | Baseline HOTA | Tiled HOTA | Tiled MOTA | Tiled FP |
+|---|---|---|---|---|
+| 117092 (M1) | 11.9 | 16.5 | −33.1 | 140,831 |
+| 117093 (M2, val) | 18.7 | 27.0 | −2.9 | 127,028 |
+| 118575 | 17.5 | 29.4 | 27.4 | 83,165 |
+| 118576 | 16.9 | 29.2 | 30.9 | 81,562 |
+| 118577 | 17.9 | 35.8 | 64.9 | 37,755 |
+| 118578 | 16.1 | 26.1 | 3.9 | 120,291 |
+| 128057 (M7, test) | 22.6 | 34.1 | 59.9 | 45,725 |
+| 128058 | 19.9 | 29.8 | 43.8 | 64,358 |
+| 132831 (M9, test) | 15.8 | 26.6 | 0.9 | 112,358 |
+| 132877 (M10, val) | 23.8 | 39.6 | 7.5 | 116,547 |
+
+**Takeaways:**
+- Tiling helps on **every** clip (HOTA +4.6 to +17.9). The all-clip result (29.6) matches the
+  test split (30.1), so the test gain wasn't luck.
+- Misses fell 81% and no player is "mostly lost" any more.
+- **False boxes are now the main problem** (+51%, 930k vs 113k misses). Clips with low MOTA
+  (117092, 117093, 118578, 132831, 132877) are the ones with >110k false boxes, i.e. many
+  non-players visible (benches, staff, referees). Keeping only people on the pitch should help
+  MOTA most.
+- Validation split (M2 + M10) not re-scored separately yet; from the per-clip numbers it is
+  roughly HOTA 33 (baseline 21.5). Re-score with `--sequences 117093,132877 --tag val` (~1 min,
+  detections cached).

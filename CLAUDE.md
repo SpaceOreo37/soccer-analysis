@@ -271,7 +271,8 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
 - **Baseline (2026-11-30, RF-DETR Medium + ByteTrack): test HOTA 19.3** (DetA 33.8, AssA 11.2,
   MOTA 19.3, IDF1 21.6). Causes: loose boxes from squashing the panorama to 576×576, 127 IDs
   for 22 players, far-side misses. **With automatic tiling: test HOTA 30.1** (MOTA 30.4,
-  IDF1 28.4; misses −78%, but false boxes +52%, mostly non-players off the pitch/referees).
+  IDF1 28.4; misses −78%, but false boxes +52%, mostly non-players off the pitch/referees);
+  **all 10 clips 18.4 → 29.6** (2026-12-01), every clip improved.
   Next: keep only people on the pitch. See `docs/eval-results.md`.
 - Scoring library: `trackers.eval` (Apache-2.0, TrackEval port). Always sanity-check new
   datasets: frame base (0 vs 1) and a self-score of 100.
