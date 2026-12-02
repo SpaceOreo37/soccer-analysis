@@ -2,7 +2,9 @@
 
 Stages (each reads the previous stage's files, so any stage can be re-run on its own):
     detect  RF-DETR -> detect.json, frames.parquet, detections.parquet
-    track   ByteTrack on saved detections -> track.json, tracks.parquet
+    appearance  shirt-colour histograms per person box -> appearance.parquet (needs the video; runs
+            automatically with --colour when detections are new or the file is missing)
+    track   OC-SORT + stitching (default) on saved detections -> track.json, tracks.parquet
     render  annotated.mp4 drawn from the saved files
 
 Output: outputs/runs/<clip>/<run-name>/ (run-name defaults to rfdetr-<size>).
@@ -23,12 +25,14 @@ import time
 from pathlib import Path
 
 from soccer_analysis.detect import DEFAULT_SIZE, RFDETR_SIZES, run_detection
+from soccer_analysis.appearance import run_appearance
 from soccer_analysis.render import render_run
 from soccer_analysis.stats import run_stats
 from soccer_analysis.track import DEFAULT_TRACKER, TRACKERS, run_tracking
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-STAGES = ("detect", "track", "render")
+STAGES = ("detect", "appearance", "track", "render")
+DEFAULT_STAGES = ("detect", "track", "render")
 
 
 def main() -> None:
@@ -37,12 +41,14 @@ def main() -> None:
     parser.add_argument("--size", choices=sorted(RFDETR_SIZES), default=DEFAULT_SIZE, help=f"RF-DETR size (default {DEFAULT_SIZE})")
     parser.add_argument("--device", default="mps", help="mps (Mac GPU), cuda (NVIDIA / AMD ROCm), or cpu")
     parser.add_argument("--run-name", help="default: rfdetr-<size>")
-    parser.add_argument("--stages", default=",".join(STAGES), help=f"comma-separated subset of {STAGES}")
+    parser.add_argument("--stages", default=",".join(DEFAULT_STAGES), help=f"comma-separated subset of {STAGES}")
     parser.add_argument("--max-frames", type=int, help="only the first N frames (smoke tests)")
     parser.add_argument("--tracker", default=DEFAULT_TRACKER, choices=sorted(TRACKERS),
                         help=f"default {DEFAULT_TRACKER} (+ its tuned settings); bytetrack was the earlier default")
     parser.add_argument("--tracker-args", type=json.loads, default=None,
                         help='extra tracker settings as JSON, e.g. \'{"lost_track_buffer": 150, "iou": "giou"}\'')
+    parser.add_argument("--colour", action="store_true",
+                        help="use shirt colours (appearance.parquet) when stitching: split swaps, colour-checked joins")
     parser.add_argument("--stitch", action=argparse.BooleanOptionalAction, default=True,
                         help="re-join broken tracks afterwards (stitch.py); on by default, --no-stitch to turn off")
     parser.add_argument("--pitch", type=Path,
@@ -65,10 +71,15 @@ def main() -> None:
         timing = json.loads((run_dir / "detect.json").read_text())["timing"]
         print(f"detect: {time.perf_counter() - t:.1f} s | burst {timing.get('burst_fps')} fps | "
               f"sustained {timing.get('sustained_fps')} fps")
+    if "appearance" in stages or (args.colour and "track" in stages and
+                                  ("detect" in stages or not (run_dir / "appearance.parquet").exists())):
+        t = time.perf_counter()
+        run_appearance(source, run_dir)
+        print(f"appearance: {time.perf_counter() - t:.1f} s")
     if "track" in stages:
         t = time.perf_counter()
         run_tracking(run_dir, pitch=args.pitch, tracker=args.tracker, tracker_args=args.tracker_args,
-                     stitch=args.stitch)
+                     stitch=args.stitch, colour=args.colour)
         print(f"track:  {time.perf_counter() - t:.1f} s")
     if "render" in stages:
         t = time.perf_counter()

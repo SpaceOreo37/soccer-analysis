@@ -613,3 +613,32 @@ See `docs/pitch-keypoints.md`.
 - Still ~80/164 IDs for 22 players. Diagnosis (validation): ~2/3 of ID changes are swaps, 1/3
   breaks. Next step for swaps: appearance features (team colour histograms, or a permissively
   licensed re-ID model), computed on gladiator where the videos are.
+
+## 2026-12-01 (night): New default tracker + shirt-colour matching (in progress)
+
+- **Default is now OC-SORT (buffer 150, GIoU) + stitching** (owner's decision). `--tracker
+  bytetrack --no-stitch` reproduces the old default exactly (test 33.667, 20 s clip 27 IDs);
+  the new default reproduces 36.270. Eval run names now include the tracker variant, and
+  detections are always cached in the base folder, so tracker variants never re-detect.
+- **Appearance stage** (`appearance.py`): for each person box ≥ 0.5 confidence, the shirt area
+  (rows 15–55%, middle half), minus grass-green pixels, as a 28-bin HSV histogram (12 hues × 2
+  saturations + 4 grey levels). Compared with the Bhattacharyya distance. On the 20 s clip:
+  460 fps on the Mac, and k-means on the histograms cleanly separates the two teams and the
+  referee (checked on a frame).
+- **Use in stitching** (`--colour`): split a track where the mean colour of the 10 boxes before
+  vs after a frame differs by > 0.35 (a swap), and only join tracks whose end/start colours are
+  within 0.30. 97% of track boxes find their colour (matched on frame + exact box). Thresholds
+  are first guesses: to be tuned on the 8 non-test clips.
+- gladiator job (owner OK'd): all 10 clips in **4 min 20 s** (estimate was 3–10 min), 4 clips in
+  parallel at 45–99 fps each; 61 MB of histograms copied to the Mac.
+- **Tuning on the 8 non-test clips** (base 38.9): the first-guess thresholds made it *worse*
+  (36.9): the colour gate (0.30) was too strict, refusing true joins (the same shirt looks
+  different in sun/shade and poses). Cutting alone helped (40.1). Best region: cut 0.35–0.40,
+  gate 0.55–0.60, flat at ~41.2; chose **cut 0.40, gate 0.60 → 41.3**.
+- **Test (once): HOTA 36.3 → 37.8**, AssA 21.8 → 23.5, IDF1 37.4 → 39.1, ID switches 567 → 541.
+  Both clips improve (M7 39.6 → 41.4, M9 32.5 → 33.6).
+- `--colour` is an option, not the default (it needs the video for the appearance stage);
+  run_pipeline runs the appearance stage automatically when `--colour` is given.
+- Limits: colour can't separate **teammates**; 84 / 176 IDs remain for 22 players. Next ideas:
+  stitch across longer gaps with team colour as the main constraint, a permissively licensed
+  re-ID model (per-player appearance), or jersey numbers (Phase 3).

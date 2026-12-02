@@ -67,6 +67,7 @@ def run_tracking(
     tracker_args: dict | None = None,
     stitch: bool = True,
     stitch_args: dict | None = None,
+    colour: bool = False,
 ) -> Path:
     """`tracker`: a key of TRACKERS. `tracker_args`: extra constructor arguments that override
     the defaults below (e.g. {"lost_track_buffer": 125})."""
@@ -149,7 +150,13 @@ def run_tracking(
     tracks = pl.concat(rows) if rows else pl.DataFrame(schema=TRACKS_SCHEMA)
     stitch_info = None
     if stitch:  # offline: re-join broken tracks (see stitch.py)
-        from soccer_analysis.stitch import stitch_tracks
+        from soccer_analysis.stitch import attach_colour, stitch_tracks
+        if colour:  # shirt colours from the appearance stage: split swaps + colour-checked joins
+            from soccer_analysis.appearance import load_appearance
+            appearance = load_appearance(run_dir)
+            if appearance is None:
+                raise FileNotFoundError(f"colour=True needs {run_dir / 'appearance.parquet'} (appearance stage)")
+            tracks = attach_colour(tracks, appearance)
         tracks, stitch_info = stitch_tracks(tracks, fps, **(stitch_args or {}))
         tracks = tracks.cast(TRACKS_SCHEMA)
     tracks.write_parquet(run_dir / "tracks.parquet")

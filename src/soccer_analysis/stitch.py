@@ -15,6 +15,12 @@ recorded video, so we can look at whole tracks afterwards and re-join the pieces
    end joins at most one start and vice versa. Chains A -> B -> C get one ID.
 4. Optional: short gaps inside a track (including the joins) are filled by linear interpolation.
 
+Optional **shirt colour** (appearance.py; `colour=True` in track.py):
+5. Before joining, each track is **split where its shirt colour suddenly changes**, which is a
+   sign of an ID swap: the mean colour of the `COLOUR_WINDOW` described boxes before a frame
+   is compared with the mean after it; peaks above `SPLIT_DIST` become cut points.
+6. Joins are only allowed between tracks whose end/start colours are within `LINK_DIST`.
+
 Our own code (Apache-2.0); uses scipy's linear_sum_assignment (BSD).
 """
 
@@ -30,6 +36,62 @@ SPEED_SLACK = 1.5     # extra box heights allowed per second of gap
 HEIGHT_RATIO = 1.5    # max ratio between the two box heights
 VELOCITY_FRAMES = 10  # frames used to estimate a track's end speed
 INTERPOLATE_GAP = 25  # fill gaps up to this many frames inside a joined track (0 = off)
+COLOUR_WINDOW = 10    # described boxes averaged on each side of a possible cut / at a track end
+SPLIT_DIST = 0.4      # colour change (Bhattacharyya distance) that splits a track
+LINK_DIST = 0.6       # max colour distance between two tracks that may be joined
+
+
+def attach_colour(tracks: pl.DataFrame, appearance: pl.DataFrame) -> pl.DataFrame:
+    """Add the shirt-colour histogram columns (c00..) to each track box that is a detection.
+
+    Track boxes are the detection boxes themselves, so they're matched on frame + exact box.
+    Boxes without a histogram (interpolated, too small) get nulls."""
+    keys = ["frame", "x1", "y1", "x2", "y2"]
+    colours = appearance.drop("pixels").unique(subset=keys, keep="first")
+    return tracks.join(colours, on=keys, how="left")
+
+
+def _colour_columns(df: pl.DataFrame) -> list[str]:
+    return [c for c in df.columns if len(c) == 3 and c[0] == "c" and c[1:].isdigit()]
+
+
+def split_on_colour_change(tracks: pl.DataFrame, window: int = COLOUR_WINDOW,
+                           threshold: float = SPLIT_DIST) -> tuple[pl.DataFrame, int]:
+    """Cut tracks where the shirt colour changes (likely ID swaps). Returns (tracks, cuts)."""
+    from soccer_analysis.appearance import bhattacharyya
+
+    cols = _colour_columns(tracks)
+    next_id = int(tracks["track_id"].max()) + 1
+    pieces, n_cuts = [], 0
+    for (tid,), g in tracks.sort("frame").group_by("track_id", maintain_order=True):
+        has = g.filter(pl.col(cols[0]).is_not_null())
+        n = len(has)
+        if n < 2 * window:
+            pieces.append(g)
+            continue
+        hist = has.select(cols).to_numpy()
+        frames = has["frame"].to_numpy()
+        csum = np.vstack([np.zeros((1, hist.shape[1])), np.cumsum(hist, axis=0)])
+        idx = np.arange(window, n - window + 1)
+        before = (csum[idx] - csum[idx - window]) / window
+        after = (csum[idx + window] - csum[idx]) / window
+        d = bhattacharyya(before, after)
+        cuts: list[int] = []
+        for k in np.argsort(-d):
+            if d[k] < threshold:
+                break
+            if all(abs(idx[k] - c) >= window for c in cuts):
+                cuts.append(int(idx[k]))
+        if not cuts:
+            pieces.append(g)
+            continue
+        cut_frames = np.sort(frames[cuts])
+        segment = np.searchsorted(cut_frames, g["frame"].to_numpy(), side="right")
+        new_ids = np.where(segment == 0, tid, next_id + segment - 1)
+        next_id += len(cut_frames)
+        n_cuts += len(cut_frames)
+        pieces.append(g.with_columns(pl.Series("track_id", new_ids, dtype=g["track_id"].dtype)))
+    return pl.concat(pieces), n_cuts
 
 
 def _foot(df: pl.DataFrame) -> np.ndarray:
@@ -38,13 +100,26 @@ def _foot(df: pl.DataFrame) -> np.ndarray:
 
 def stitch_tracks(tracks: pl.DataFrame, fps: float, max_gap: int = MAX_GAP, base_dist: float = BASE_DIST,
                   speed_slack: float = SPEED_SLACK, height_ratio: float = HEIGHT_RATIO,
-                  interpolate_gap: int = INTERPOLATE_GAP) -> tuple[pl.DataFrame, dict]:
-    """Return (tracks with joined IDs, summary). Input columns: frame, track_id, x1, y1, x2, y2, ..."""
+                  interpolate_gap: int = INTERPOLATE_GAP, colour_window: int = COLOUR_WINDOW,
+                  split_dist: float = SPLIT_DIST, link_dist: float = LINK_DIST) -> tuple[pl.DataFrame, dict]:
+    """Return (tracks with joined IDs, summary). Input columns: frame, track_id, x1, y1, x2, y2, ...
+    If the input has colour columns (attach_colour), tracks are first split at colour changes
+    and joins are limited to similar colours; the colour columns are dropped from the output."""
+    from soccer_analysis.appearance import bhattacharyya
+
     if len(tracks) == 0:
-        return tracks, {"links": 0}
+        return tracks.drop(_colour_columns(tracks)), {"links": 0}
+    cols = _colour_columns(tracks)
+    n_cuts = 0
+    if cols:
+        tracks, n_cuts = split_on_colour_change(tracks, colour_window, split_dist)
     tracks = tracks.sort("track_id", "frame")
-    ids, ends, starts = [], [], []
+    ids, ends, starts, end_col, start_col = [], [], [], [], []
     for (tid,), g in tracks.group_by("track_id", maintain_order=True):
+        if cols:
+            has = g.filter(pl.col(cols[0]).is_not_null()).select(cols).to_numpy()
+            end_col.append(has[-colour_window:].mean(axis=0) if len(has) else None)
+            start_col.append(has[:colour_window].mean(axis=0) if len(has) else None)
         feet = _foot(g)
         frames = g["frame"].to_numpy()
         h = (g["y2"] - g["y1"]).to_numpy()
@@ -66,8 +141,12 @@ def stitch_tracks(tracks: pl.DataFrame, fps: float, max_gap: int = MAX_GAP, base
                 continue
             predicted = p_end + vel * gap
             dist = np.linalg.norm(p_start - predicted) / ((h_end + h_start) / 2)
-            if dist <= base_dist + speed_slack * gap / fps:
-                cost[i, j] = dist
+            if dist > base_dist + speed_slack * gap / fps:
+                continue
+            if cols and end_col[i] is not None and start_col[j] is not None:
+                if float(bhattacharyya(end_col[i], start_col[j])) > link_dist:
+                    continue
+            cost[i, j] = dist
 
     links = {}
     rows_ok = np.isfinite(cost).any(axis=1)
@@ -92,14 +171,16 @@ def stitch_tracks(tracks: pl.DataFrame, fps: float, max_gap: int = MAX_GAP, base
             if cur not in links:
                 break
             cur = links[cur]
-    out = tracks.with_columns(pl.col("track_id").replace_strict(new_id))
+    out = tracks.drop(cols).with_columns(pl.col("track_id").replace_strict(new_id))
 
     filled = 0
     if interpolate_gap > 0 and links:
         out, filled = _interpolate(out, interpolate_gap)
     summary = {"links": len(links), "tracks_before": n, "tracks_after": int(out["track_id"].n_unique()),
                "interpolated_boxes": filled, "max_gap": max_gap, "base_dist": base_dist,
-               "speed_slack": speed_slack, "height_ratio": height_ratio, "interpolate_gap": interpolate_gap}
+               "speed_slack": speed_slack, "height_ratio": height_ratio, "interpolate_gap": interpolate_gap,
+               "colour": bool(cols), "colour_cuts": n_cuts,
+               **({"colour_window": colour_window, "split_dist": split_dist, "link_dist": link_dist} if cols else {})}
     return out.sort("frame", "track_id"), summary
 
 

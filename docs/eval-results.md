@@ -214,3 +214,39 @@ M9 HOTA 31.5 → 32.5, MOTA 55.5 → 63.5. Stitching made 43 (M7) and 80 (M9) jo
   on validation found about 2/3 of ID changes are *swaps* (the old ID lives on with another
   player) and 1/3 *breaks*; swaps need appearance (shirt colour / re-ID), which needs the video
   frames (a GPU-side stage).
+
+### 2026-12-01: + shirt colours (test split scored once)
+
+Shirt-colour histograms (`appearance.py`, 28 bins, grass removed) for every person box ≥ 0.5
+confidence; computed on gladiator for all 10 clips in 4 min 20 s (4 clips in parallel,
+45–99 fps each). Used by the stitching step (`--colour`): **cut a track where its colour
+changes** (mean of the 10 described boxes before vs after > `split_dist`) and **only join tracks
+with similar colours** (≤ `link_dist`). Tuned on the 8 non-test clips (OC-SORT + stitching
++ keypoint pitch filter as the base):
+
+| Tuning clips (8) | HOTA | AssA | IDF1 | ID switches | track IDs |
+|---|---|---|---|---|---|
+| No colour | 38.9 | 24.9 | 40.2 | 2,434 | 956 |
+| Colour gate only (link 0.30) | 39.0 | 25.0 | 39.5 | 2,482 | 1,139 |
+| Cut only (split 0.35) | 40.1 | 26.4 | 41.5 | 2,321 | 934 |
+| Cut 0.35 + gate 0.30 (first guess) | 36.9 | 22.3 | 34.9 | 2,980 | 2,148 |
+| Cut 0.25 + gate 0.30 | 32.4 | 17.2 | 28.7 | 3,805 | 2,997 |
+| Cut 0.35 + gate 0.55 | 41.2 | 27.7 | 42.2 | 2,254 | 1,048 |
+| **Cut 0.40 + gate 0.60 (chosen)** | **41.3** | **27.9** | **42.5** | 2,264 | 1,032 |
+| Cut 0.30 + gate 0.60 | 41.1 | 27.7 | 42.5 | 2,283 | 991 |
+| Cut 0.35 + gate 0.75 | 40.3 | 26.6 | 41.8 | 2,290 | 948 |
+
+A strict colour gate hurts: the same player's shirt looks different in light/shade and poses,
+so true joins get refused. Around cut 0.35–0.40 / gate 0.55–0.60 the scores are flat (±0.2).
+
+| Test (M7 + M9) | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|---|
+| OC-SORT + stitching | 36.3 | 60.8 | 21.8 | 73.5 | 37.4 | 567 | 21,232 | 47,992 |
+| **+ shirt colours** | **37.8** | **60.9** | **23.5** | **73.5** | **39.1** | **541** | 21,142 | 47,859 |
+
+Per clip: M7 HOTA 39.6 → 41.4; M9 32.5 → 33.6. Colour cuts: 117 (M7), 53 (M9).
+Still 84 (M7) / 176 (M9) track IDs for 22 players: colour can't tell **teammates** apart,
+and most remaining breaks are long gaps the stitcher doesn't bridge.
+
+**Summary of the test split so far:** baseline 19.3 → tiling 30.1 → pitch filter 33.7 →
+OC-SORT + stitching 36.3 → shirt colours **37.8**.

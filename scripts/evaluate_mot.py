@@ -60,6 +60,8 @@ def main() -> None:
                         help=f"default {DEFAULT_TRACKER} (+ its tuned settings); bytetrack was the earlier default")
     parser.add_argument("--tracker-args", type=json.loads, default=None,
                         help='extra tracker settings as JSON, e.g. \'{"lost_track_buffer": 125}\'')
+    parser.add_argument("--colour", action="store_true",
+                        help="use shirt colours (appearance.parquet) when stitching: split swaps, colour-checked joins")
     parser.add_argument("--stitch", action=argparse.BooleanOptionalAction, default=True,
                         help="re-join broken tracks afterwards (stitch.py); on by default, --no-stitch to turn off")
     parser.add_argument("--stitch-args", type=json.loads, default=None, help="stitching settings as JSON")
@@ -82,7 +84,7 @@ def main() -> None:
     base_name = f"rfdetr-{args.size}-tiling-{args.tiling}"
     variant = ("-pitch" if args.pitch_dir else "") + \
               ("" if args.tracker == "bytetrack" and not args.stitch else f"-{args.tracker}") + \
-              ("-stitch" if args.stitch else "")
+              ("-stitch" if args.stitch else "") + ("-colour" if args.colour else "")
     run_name = args.run_name or base_name + variant
     detections_from = args.detections_from or (base_name if run_name != base_name else None)
     out = REPO_ROOT / "outputs" / "eval" / dataset / run_name
@@ -114,14 +116,15 @@ def main() -> None:
                           tiling=args.tiling)
         if det_dir != run_dir:
             run_dir.mkdir(parents=True, exist_ok=True)
-            for name in ("detect.json", "frames.parquet", "detections.parquet"):
-                shutil.copy2(det_dir / name, run_dir / name)
+            for name in ("detect.json", "frames.parquet", "detections.parquet", "appearance.parquet"):
+                if (det_dir / name).exists():
+                    shutil.copy2(det_dir / name, run_dir / name)
             print(f"  using detections from {detections_from}", flush=True)
         detect_s = time.perf_counter() - t
         t = time.perf_counter()
         run_tracking(run_dir, pitch=args.pitch_dir / f"{seq}.json" if args.pitch_dir else None,
                      tracker=args.tracker, tracker_args=args.tracker_args,
-                     stitch=args.stitch, stitch_args=args.stitch_args)
+                     stitch=args.stitch, stitch_args=args.stitch_args, colour=args.colour)
         track_s = time.perf_counter() - t
 
         n = frames_processed(run_dir)
@@ -171,6 +174,7 @@ def main() -> None:
         "tracker_args": args.tracker_args,
         "stitch": args.stitch,
         "stitch_args": args.stitch_args,
+        "colour": args.colour,
         "frame_base": args.frame_base,
         "scored_classes": args.scored_classes,
         "distractor_classes": args.distractor_classes,

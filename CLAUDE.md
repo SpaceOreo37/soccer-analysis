@@ -86,6 +86,7 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   tiling.py            automatic tiling of very wide frames (>= 2:1) before detection
   stats.py             label-free metrics (persons/frame, ball rate, track fragmentation, ID breaks)
   pitch.py             pitch filter: drop people whose foot point is outside a pitch outline (fixed camera)
+  appearance.py        shirt-colour histogram per person box (appearance.parquet), needs the video
   stitch.py            offline track stitching: re-join broken tracks + fill short gaps
 configs/pitch/         pitch outlines (JSON polygons, committed): soccertrack-v2/<seq>.json from the dataset's
                        keypoints (scripts/pitch_from_keypoints.py); soccertrack-v2-hand/ = hand-marked (2 clips)
@@ -96,6 +97,7 @@ scripts/               runnable entry points
   evaluate_mot.py      score the pipeline on MOT-labelled clips (SoccerTrack v2), on gladiator
   remote_job.py        background jobs on gladiator: start / status / fetch / list (survive disconnects)
   pitch_from_keypoints.py  SoccerTrack raw/<seq>_keypoints.json -> configs/pitch/soccertrack-v2/<seq>.json
+  extract_appearance.py    appearance stage for cached eval folders (several clips in parallel; gladiator)
   job_runner.ps1       (on gladiator) runs one background job; logs + status.json; keeps the PC awake
   check_gpu.py         quick PyTorch/GPU health check (also a test job)
   remote_run.py        run a short pipeline job on gladiator from the Mac (pull, copy video, run, copy back)
@@ -185,9 +187,20 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   `detect.json`). About 2.5× slower per frame. Forcing `on` for 16:9 (2 tiles) found more people
   (22.8 vs 17.6 per frame on the 20 s clip), worth testing on Veo footage later.
 - **Tracker choice:** `--tracker bytetrack|ocsort|cbiou|botsort|sort`, `--tracker-args '{"lost_track_buffer": 150, "iou": "giou"}'`
-  and `--stitch` (offline re-joining of broken tracks + gap filling, `stitch.py`), in both
-  run_pipeline and evaluate_mot. Default is still ByteTrack. **Best on SoccerTrack: OC-SORT
-  (buffer 150, GIoU) + `--stitch`** (chosen on the 8 non-test clips). Motion-only trackers run on
+  and `--stitch/--no-stitch` (offline re-joining of broken tracks + gap filling, `stitch.py`), in
+  both run_pipeline and evaluate_mot. **Default (decided 2026-12-01): OC-SORT (buffer 150, GIoU)
+  + stitching** (chosen on the 8 non-test clips; `TRACKER_DEFAULTS` in track.py). The earlier
+  default is `--tracker bytetrack --no-stitch` (reproduces old scores exactly). evaluate_mot run
+  names get `-pitch`, `-<tracker>`, `-stitch`, `-colour` suffixes; detections stay cached in the
+  base folder `rfdetr-<size>-tiling-<mode>/` and are copied in.
+- **Shirt colours (`--colour`, optional):** `appearance.py` (stage, needs the video; CPU, ~460 fps
+  on a 1080p clip on the Mac, 45–99 fps per SoccerTrack clip on gladiator) writes
+  `appearance.parquet` (28-bin shirt-colour histogram per person box ≥ 0.5). run_pipeline runs it
+  automatically with `--colour`; `scripts/extract_appearance.py` does it for eval folders (on
+  gladiator; all 10 SoccerTrack clips in ~4 min). Stitching then cuts tracks where the colour
+  changes (`SPLIT_DIST` 0.4) and only joins tracks with similar colours (`LINK_DIST` 0.6), tuned on
+  the 8 non-test clips. Test HOTA 36.3 → 37.8. SoccerTrack appearance files are cached in
+  `outputs/eval/soccertrack-v2/rfdetr-medium-tiling-auto/<seq>/` on both machines. Motion-only trackers run on
   saved detections, so tracker experiments run on the Mac in about a minute; `enable_cmc` is off
   (needs frames).
 - **Tuning rule:** choose settings on the non-test clips (train + val), then score the test split
@@ -296,7 +309,7 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   **+ pitch filter: test HOTA 33.3, MOTA 59.8** (false boxes halved, 99.3–99.5% of labelled
   players kept). Outlines now come from the dataset's keypoints for all 10 clips (test 33.7).
   **+ OC-SORT + stitching: test HOTA 36.3** (IDF1 37.4, ID switches −60%). ID keeping (AssA ~22)
-  is still the weakest part: mostly swaps, which need appearance features.
+  is still the weakest part. **+ shirt colours (`--colour`): test HOTA 37.8** (AssA 23.5).
   See `docs/eval-results.md`.
 - Scoring library: `trackers.eval` (Apache-2.0, TrackEval port). Always sanity-check new
   datasets: frame base (0 vs 1) and a self-score of 100.
