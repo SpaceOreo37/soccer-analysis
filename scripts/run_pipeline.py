@@ -39,6 +39,10 @@ def main() -> None:
     parser.add_argument("--run-name", help="default: rfdetr-<size>")
     parser.add_argument("--stages", default=",".join(STAGES), help=f"comma-separated subset of {STAGES}")
     parser.add_argument("--max-frames", type=int, help="only the first N frames (smoke tests)")
+    parser.add_argument("--tracker", default="bytetrack", help="bytetrack (default), ocsort, cbiou, botsort, sort")
+    parser.add_argument("--tracker-args", type=json.loads, default=None,
+                        help='extra tracker settings as JSON, e.g. \'{"lost_track_buffer": 150, "iou": "giou"}\'')
+    parser.add_argument("--stitch", action="store_true", help="re-join broken tracks afterwards (stitch.py)")
     parser.add_argument("--pitch", type=Path,
                         help="pitch outline JSON for a fixed camera (configs/pitch/...): drop people off the pitch")
     parser.add_argument("--tiling", choices=["auto", "on", "off"], default="auto",
@@ -61,7 +65,8 @@ def main() -> None:
               f"sustained {timing.get('sustained_fps')} fps")
     if "track" in stages:
         t = time.perf_counter()
-        run_tracking(run_dir, pitch=args.pitch)
+        run_tracking(run_dir, pitch=args.pitch, tracker=args.tracker, tracker_args=args.tracker_args,
+                     stitch=args.stitch)
         print(f"track:  {time.perf_counter() - t:.1f} s")
     if "render" in stages:
         t = time.perf_counter()

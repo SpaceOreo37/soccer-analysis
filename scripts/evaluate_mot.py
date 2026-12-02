@@ -56,6 +56,11 @@ def main() -> None:
     parser.add_argument("--detections-from",
                         help="reuse cached detections from this run name (default with --pitch-dir: the same run "
                              "without '-pitch'), so only tracking + scoring re-run")
+    parser.add_argument("--tracker", default="bytetrack", help="bytetrack (default), ocsort, cbiou, botsort, sort")
+    parser.add_argument("--tracker-args", type=json.loads, default=None,
+                        help='extra tracker settings as JSON, e.g. \'{"lost_track_buffer": 125}\'')
+    parser.add_argument("--stitch", action="store_true", help="re-join broken tracks afterwards (stitch.py)")
+    parser.add_argument("--stitch-args", type=json.loads, default=None, help="stitching settings as JSON")
     parser.add_argument("--sequences", help="comma-separated subset (default: all)")
     parser.add_argument("--max-frames", type=int, help="only the first N frames of each clip (smoke tests)")
     parser.add_argument("--redetect", action="store_true", help="re-run detection even if cached")
@@ -105,7 +110,9 @@ def main() -> None:
                           tiling=args.tiling)
         detect_s = time.perf_counter() - t
         t = time.perf_counter()
-        run_tracking(run_dir, pitch=args.pitch_dir / f"{seq}.json" if args.pitch_dir else None)
+        run_tracking(run_dir, pitch=args.pitch_dir / f"{seq}.json" if args.pitch_dir else None,
+                     tracker=args.tracker, tracker_args=args.tracker_args,
+                     stitch=args.stitch, stitch_args=args.stitch_args)
         track_s = time.perf_counter() - t
 
         n = frames_processed(run_dir)
@@ -151,6 +158,10 @@ def main() -> None:
         "tiling": args.tiling,
         "pitch_dir": str(args.pitch_dir) if args.pitch_dir else None,
         "detections_from": detections_from,
+        "tracker": args.tracker,
+        "tracker_args": args.tracker_args,
+        "stitch": args.stitch,
+        "stitch_args": args.stitch_args,
         "frame_base": args.frame_base,
         "scored_classes": args.scored_classes,
         "distractor_classes": args.distractor_classes,

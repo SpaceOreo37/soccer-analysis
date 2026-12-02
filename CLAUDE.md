@@ -86,13 +86,16 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   tiling.py            automatic tiling of very wide frames (>= 2:1) before detection
   stats.py             label-free metrics (persons/frame, ball rate, track fragmentation, ID breaks)
   pitch.py             pitch filter: drop people whose foot point is outside a pitch outline (fixed camera)
-configs/pitch/         hand-marked pitch outlines (JSON polygons), e.g. soccertrack-v2/<seq>.json (committed)
+  stitch.py            offline track stitching: re-join broken tracks + fill short gaps
+configs/pitch/         pitch outlines (JSON polygons, committed): soccertrack-v2/<seq>.json from the dataset's
+                       keypoints (scripts/pitch_from_keypoints.py); soccertrack-v2-hand/ = hand-marked (2 clips)
 baseline/              pyproject.toml + uv.lock for the separate YOLO baseline environment
 scripts/               runnable entry points
   run_pipeline.py      OUR pipeline on a video, stage by stage (main env)
   compare_runs.py      metrics table + side-by-side video from saved run folders (main env)
   evaluate_mot.py      score the pipeline on MOT-labelled clips (SoccerTrack v2), on gladiator
   remote_job.py        background jobs on gladiator: start / status / fetch / list (survive disconnects)
+  pitch_from_keypoints.py  SoccerTrack raw/<seq>_keypoints.json -> configs/pitch/soccertrack-v2/<seq>.json
   job_runner.ps1       (on gladiator) runs one background job; logs + status.json; keeps the PC awake
   check_gpu.py         quick PyTorch/GPU health check (also a test job)
   remote_run.py        run a short pipeline job on gladiator from the Mac (pull, copy video, run, copy back)
@@ -181,6 +184,14 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   16:9 video (Veo) is **not** tiled. `--tiling auto|on|off` (`tiling.py`, recorded in
   `detect.json`). About 2.5× slower per frame. Forcing `on` for 16:9 (2 tiles) found more people
   (22.8 vs 17.6 per frame on the 20 s clip), worth testing on Veo footage later.
+- **Tracker choice:** `--tracker bytetrack|ocsort|cbiou|botsort|sort`, `--tracker-args '{"lost_track_buffer": 150, "iou": "giou"}'`
+  and `--stitch` (offline re-joining of broken tracks + gap filling, `stitch.py`), in both
+  run_pipeline and evaluate_mot. Default is still ByteTrack. **Best on SoccerTrack: OC-SORT
+  (buffer 150, GIoU) + `--stitch`** (chosen on the 8 non-test clips). Motion-only trackers run on
+  saved detections, so tracker experiments run on the Mac in about a minute; `enable_cmc` is off
+  (needs frames).
+- **Tuning rule:** choose settings on the non-test clips (train + val), then score the test split
+  once. Don't pick settings by their test score.
 - **Pitch filter (optional, fixed cameras):** `--pitch configs/pitch/<...>.json` (run_pipeline) or
   `--pitch-dir configs/pitch/<dataset>` (evaluate_mot; run name gets `-pitch` and reuses the
   cached detections of the run without it). Before tracking, person boxes whose foot point
@@ -270,7 +281,8 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   `uv run python scripts/remote_job.py start eval-all -- scripts/evaluate_mot.py --gt-dir data/soccertrack-v2/mot --frame-base 0 --tag all`
   then `... status eval-all` / `... fetch eval-all`. Or on gladiator itself:
   `.venv\Scripts\python.exe scripts\evaluate_mot.py --gt-dir data\soccertrack-v2\mot --device cuda --frame-base 0 --tag all`
-  Official splits: `--sequences 128057,132831 --tag test` (M7+M9, **headline number**),
+  Calibration files (`raw/<seq>/*_keypoints.json` etc., small) are in `data/soccertrack-v2/raw/` on
+  gladiator and the Mac. Official splits: `--sequences 128057,132831 --tag test` (M7+M9, **headline number**),
   `--sequences 117093,132877 --tag val` (M2+M10); the other six are training matches.
   Detections are cached per clip and per tiling mode (`--redetect` to redo); re-scoring takes about
   a minute. Full run: ~43 min untiled, roughly 2.5× longer tiled.
@@ -282,8 +294,9 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   IDF1 28.4; misses −78%, but false boxes +52%, mostly non-players off the pitch/referees);
   **all 10 clips 18.4 → 29.6**, val 21.5 → 33.8 (2026-12-01), every clip improved.
   **+ pitch filter: test HOTA 33.3, MOTA 59.8** (false boxes halved, 99.3–99.5% of labelled
-  players kept). Outlines exist only for the 2 test clips so far. ID keeping (AssA 20) is now
-  the weakest part.
+  players kept). Outlines now come from the dataset's keypoints for all 10 clips (test 33.7).
+  **+ OC-SORT + stitching: test HOTA 36.3** (IDF1 37.4, ID switches −60%). ID keeping (AssA ~22)
+  is still the weakest part: mostly swaps, which need appearance features.
   See `docs/eval-results.md`.
 - Scoring library: `trackers.eval` (Apache-2.0, TrackEval port). Always sanity-check new
   datasets: frame base (0 vs 1) and a self-score of 100.

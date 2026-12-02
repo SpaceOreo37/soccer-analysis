@@ -36,6 +36,15 @@ import polars as pl
 
 from soccer_analysis.tables import TRACKS_SCHEMA, boxes_by_frame, read_detections, read_json, write_json
 
+# Motion-only trackers from Roboflow `trackers` (Apache-2.0) that work on saved detections.
+TRACKERS = {
+    "bytetrack": "ByteTrackTracker",
+    "ocsort": "OCSORTTracker",
+    "cbiou": "CBIoUTracker",
+    "botsort": "BoTSORTTracker",
+    "sort": "SORTTracker",
+}
+
 
 def run_tracking(
     run_dir: Path,
@@ -44,9 +53,17 @@ def run_tracking(
     minimum_iou_threshold: float = 0.1,
     dedupe_iou: float = 0.7,
     pitch: Path | None = None,
+    tracker: str = "bytetrack",
+    tracker_args: dict | None = None,
+    stitch: bool = False,
+    stitch_args: dict | None = None,
 ) -> Path:
+    """`tracker`: a key of TRACKERS. `tracker_args`: extra constructor arguments that override
+    the defaults below (e.g. {"lost_track_buffer": 125})."""
+    import inspect
+
     import supervision as sv
-    from trackers import ByteTrackTracker
+    import trackers
 
     detect = read_json(run_dir / "detect.json")
     n_frames = detect["video"]["frames_processed"]
@@ -55,6 +72,8 @@ def run_tracking(
     # comparable across models): RF-DETR 0.5, the YOLO baseline 0.25.
     threshold = detect["operating_threshold"]["person"]
 
+    tracker_class = getattr(trackers, TRACKERS[tracker])
+    accepted = inspect.signature(tracker_class.__init__).parameters
     config = {
         "lost_track_buffer": lost_track_buffer,
         "frame_rate": fps,
@@ -62,8 +81,16 @@ def run_tracking(
         "high_conf_det_threshold": threshold,
         "minimum_consecutive_frames": minimum_consecutive_frames,
         "minimum_iou_threshold": minimum_iou_threshold,
+        "enable_cmc": False,  # camera-motion compensation needs the video frames; off for saved detections
     }
-    tracker = ByteTrackTracker(**config)
+    config = {k: v for k, v in config.items() if k in accepted}  # each tracker takes a different subset
+    for k, v in (tracker_args or {}).items():
+        if k == "iou" and isinstance(v, str):  # box-overlap measure by name: iou, giou, diou, ciou, biou
+            v = getattr(trackers, {"iou": "IoU", "giou": "GIoU", "diou": "DIoU", "ciou": "CIoU", "biou": "BIoU"}[v])()
+        if k not in accepted:
+            raise ValueError(f"{TRACKERS[tracker]} has no argument {k!r}")
+        config[k] = v
+    tracker_obj = tracker_class(**config)
 
     persons = read_detections(run_dir).filter(pl.col("label") == "person")
     per_frame = boxes_by_frame(persons, n_frames)
@@ -90,7 +117,7 @@ def run_tracking(
                              class_id=np.zeros(len(xyxy), dtype=int))
         if len(dets) > 1:
             dets = dets.with_nms(threshold=dedupe_iou, class_agnostic=True)
-        tracked = tracker.update(dets)
+        tracked = tracker_obj.update(dets)
         if len(tracked) == 0 or tracked.tracker_id is None:
             continue
         ok = tracked.tracker_id >= 0  # unconfirmed tracks come back with id -1
@@ -110,16 +137,23 @@ def run_tracking(
     seconds = time.perf_counter() - t0
 
     tracks = pl.concat(rows) if rows else pl.DataFrame(schema=TRACKS_SCHEMA)
+    stitch_info = None
+    if stitch:  # offline: re-join broken tracks (see stitch.py)
+        from soccer_analysis.stitch import stitch_tracks
+        tracks, stitch_info = stitch_tracks(tracks, fps, **(stitch_args or {}))
+        tracks = tracks.cast(TRACKS_SCHEMA)
     tracks.write_parquet(run_dir / "tracks.parquet")
     write_json(run_dir / "track.json", {
         "stage": "track",
         "run_name": run_dir.name,
         "created": datetime.now().isoformat(timespec="seconds"),
-        "tracker": "ByteTrackTracker (trackers)",
-        "config": config,
+        "tracker": f"{TRACKERS[tracker]} (trackers)",
+        "tracker_args": tracker_args or {},
+        "config": {k: v if isinstance(v, (int, float, str, bool)) else type(v).__name__ for k, v in config.items()},
         "input": "detections.parquet (label == 'person')",
         "dedupe_iou": dedupe_iou,
         "pitch_filter": pitch_info,
+        "stitch": stitch_info,
         "unique_track_ids": int(tracks["track_id"].n_unique()) if len(tracks) else 0,
         "seconds": round(seconds, 2),
         "versions": {p: version(p) for p in ("trackers", "supervision")},

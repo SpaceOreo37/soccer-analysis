@@ -38,8 +38,10 @@ download, what we used it for, and what we changed.
 - **Changes we make:** for scoring, copies of the ground-truth files are cut to the frames we
   processed, and the empty class/confidence columns (`-1`) are set to 1 so that every labelled
   box is scored. The original files are not modified or redistributed.
-  We also hand-marked **pitch outlines** (polygons in image pixels along the white lines) on
-  frames of the clips; they're committed in `configs/pitch/soccertrack-v2/` (our own
-  annotations, coordinates only, no images).
+  We also use the small per-clip calibration files from `raw/` (`<seq>_keypoints.json`,
+  `_homography.npy`, `_padding_info.csv`, `_camera_intrinsics.npz`; not the videos or the large
+  distortion maps). **Pitch outlines** in `configs/pitch/soccertrack-v2/` are derived from the
+  annotated pitch keypoints (coordinates only); `configs/pitch/soccertrack-v2-hand/` holds our
+  own hand-marked outlines for two clips.
 - **Citation:** cite the SoccerTrack v2 paper (arXiv:2508.01802; final citation "to be added"
   by the authors) when publishing results.

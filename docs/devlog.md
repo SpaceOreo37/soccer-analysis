@@ -578,3 +578,38 @@ See `docs/pitch-keypoints.md`.
   throw-ins, a stretch on M9's far touchline.
 - Remaining weak spot: **ID keeping (AssA 20, ~700 ID switches per clip)**. Remaining false
   boxes are referees on the pitch, loose/duplicate boxes, and people right on the lines.
+
+## 2026-12-01 (late): Pitch outlines from keypoints + fewer ID switches
+
+### Pitch outlines from SoccerTrack's annotated keypoints
+- Listed `raw/` on Hugging Face (from gladiator, which has the read-only login). Per clip it has
+  small calibration files plus big ones (44 MB distortion maps, 318 MB tracker XML). Downloaded
+  only `*_keypoints.json`, `*_homography.npy`, `*_camera_intrinsics.npz`, `*_padding_info.csv`:
+  **160 KB for all 10 clips**. Didn't load the `.npz` (it needs pickle, which can run code;
+  not needed anyway).
+- `keypoints.json` maps pitch metres → clip pixels: "(0,68)": [105, 599]. 54 of the 65 points
+  lie on the outer lines (every 5.5 m along the touchlines), so the curved outline can be traced
+  directly: no homography or lens model needed. `scripts/pitch_from_keypoints.py` writes
+  `configs/pitch/soccertrack-v2/<seq>.json` for all 10 clips; checked visually on the night clip
+  (117092) and 132877.
+- vs my hand outlines: IoU 96.7% / 97.4%, median gap 5–7 px; biggest gap = my mistake at M7's
+  far-right corner. Test with keypoint outlines: HOTA 33.3 → **33.7**.
+
+### ID switches
+- `track.py` can now use any motion-only tracker from `trackers` (`--tracker`, `--tracker-args`)
+  and an offline **stitching** step (`--stitch`, new `stitch.py`). Default unchanged
+  (ByteTrack; verified the old score 33.667 and the 20 s clip's 27 IDs are reproduced).
+- Tuning rule: choose on the 8 non-test clips, score test once (the 2 validation clips alone are
+  both 4096-wide, so they couldn't show that M9's taller frame behaves differently).
+- Findings: a longer ByteTrack memory doesn't help, so IDs aren't lost by players vanishing
+  for a while; they get mixed up when players are close. **OC-SORT** (observation-centric,
+  better through occlusions) is best: tuning HOTA 34.6 → 37.4, ID switches −36%. It ignores
+  detections < 0.5 (no ByteTrack-style low-confidence pass), so misses rise; 0.4 ties on HOTA.
+- **Stitching:** link a track's end to a later track's start (≤ 50 frames later, within
+  0.5 + 1.5/s box heights of the predicted position, similar box height; Hungarian matching),
+  then linearly fill gaps ≤ 25 frames. Tuning HOTA 37.4 → 38.9.
+- **Test (once): HOTA 33.7 → 36.3**, IDF1 32.2 → 37.4, ID switches 1,421 → 567, MOTA 64.6 →
+  73.5. Both clips improve (M7 35.7 → 39.6, M9 31.5 → 32.5).
+- Still ~80/164 IDs for 22 players. Diagnosis (validation): ~2/3 of ID changes are swaps, 1/3
+  breaks. Next step for swaps: appearance features (team colour histograms, or a permissively
+  licensed re-ID model), computed on gladiator where the videos are.

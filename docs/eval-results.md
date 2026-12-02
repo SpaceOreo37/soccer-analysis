@@ -156,3 +156,61 @@ Per clip: M7 HOTA 34.1 → 34.2 (MOTA 59.9 → 61.7); **M9 HOTA 26.6 → 32.1 (M
 - HOTA gains less than MOTA because **ID keeping (AssA 20) is unchanged**: that's now the
   biggest weakness.
 - Not yet done: outlines for the other 8 clips (needed before a full 10-clip run).
+
+### 2026-12-01: pitch outlines from SoccerTrack's keypoints
+
+The hand-marked outlines were replaced by outlines built from SoccerTrack v2's annotated pitch
+keypoints (`raw/<seq>/<seq>_keypoints.json`, 54 points on the outer lines per clip;
+`scripts/pitch_from_keypoints.py`). Now all 10 clips have one (`configs/pitch/soccertrack-v2/`).
+The hand outlines are kept in `configs/pitch/soccertrack-v2-hand/` for comparison.
+
+Check against the hand outlines: area overlap (IoU) **96.7% (M7), 97.4% (M9)**; boundary gap
+median 5–7 px, 90th percentile ≤ 17 px. The largest gap (34 px) is M7's far-right corner, where
+the keypoint outline follows the line and the hand outline cut the corner too wide.
+
+| Test (M7 + M9), tiling + pitch filter | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|---|
+| Hand outlines | 33.3 | 55.7 | 20.0 | 59.8 | 32.3 | 1,394 | 79,689 | 24,699 |
+| **Keypoint outlines** | **33.7** | **57.7** | 19.8 | **64.6** | 32.2 | 1,421 | **66,655** | 25,036 |
+
+### 2026-12-01: tracker: OC-SORT + offline stitching (test split scored once)
+
+Settings were **chosen on the 8 non-test clips** (train + validation), then scored on test once,
+so the test score isn't tuned to the test clips. All runs reuse the tiled detections and the
+keypoint pitch filter; only tracking changes (Mac, CPU, ~1 min for 8 clips).
+
+Tuning clips (8 non-test clips combined):
+
+| Tracker | HOTA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|
+| ByteTrack (current default) | 34.6 | 20.3 | 68.3 | 33.1 | 5,321 | 235,778 | 92,336 |
+| ByteTrack + stitching | 34.9 | 20.9 | 67.0 | 34.5 | 5,025 | 254,179 | 88,488 |
+| C-BIoU (buffer 150) | 36.7 | 21.9 | 74.5 | 34.7 | 3,620 | 143,633 | 121,492 |
+| OC-SORT (buffer 150, GIoU) | 37.4 | 23.8 | 70.1 | 37.3 | 3,387 | 94,707 | 216,361 |
+| OC-SORT, confidence 0.4 | 37.3 | 23.0 | 73.3 | 36.8 | 4,170 | 126,663 | 150,154 |
+| **OC-SORT + stitching** | **38.9** | **24.9** | **73.9** | **40.2** | **2,434** | 110,206 | 162,003 |
+
+(Validation-only sweeps also showed: a longer ByteTrack memory (75–300 frames) doesn't help;
+OC-SORT's IoU threshold and confirmation frames barely matter; GIoU/DIoU/BIoU ≈ +0.3–0.4 HOTA.
+Stitching: max gap 50 frames beat 100 and tighter/looser distance limits; gap filling 25 ≈ 50
+frames.)
+
+Test (M7 + M9):
+
+| Test (M7 + M9) | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|---|
+| ByteTrack (keypoint pitch filter) | 33.7 | 57.7 | 19.8 | 64.6 | 32.2 | 1,421 | 66,655 | 25,036 |
+| OC-SORT | 35.0 | 57.7 | 21.4 | 68.6 | 35.2 | 745 | 17,267 | 64,438 |
+| **OC-SORT + stitching** | **36.3** | **60.8** | **21.8** | **73.5** | **37.4** | **567** | 21,232 | 47,992 |
+
+Per clip (ByteTrack → OC-SORT + stitching): M7 HOTA 35.7 → 39.6, MOTA 73.7 → 83.4;
+M9 HOTA 31.5 → 32.5, MOTA 55.5 → 63.5. Stitching made 43 (M7) and 80 (M9) joins.
+
+- **ID switches −60%** (1,421 → 567), IDF1 +5.2.
+- OC-SORT uses only detections ≥ 0.5 confidence (no low-confidence second pass), so it misses
+  more players, especially on M9 (taller frame, less zoom, lower confidences). Stitching's gap
+  filling wins about half of that back.
+- **AssA is still only ~22**: 80 (M7) and 164 (M9) track IDs remain for 22 players. A diagnosis
+  on validation found about 2/3 of ID changes are *swaps* (the old ID lives on with another
+  player) and 1/3 *breaks*; swaps need appearance (shirt colour / re-ID), which needs the video
+  frames (a GPU-side stage).
