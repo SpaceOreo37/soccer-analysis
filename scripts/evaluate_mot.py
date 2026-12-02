@@ -32,7 +32,7 @@ import polars as pl
 from soccer_analysis.detect import DEFAULT_SIZE, RFDETR_SIZES, run_detection
 from soccer_analysis.evaluate import (SUMMARY_COLUMNS, evaluate, frames_processed, read_mot, tracks_to_mot,
                                       write_mot)
-from soccer_analysis.track import run_tracking
+from soccer_analysis.track import DEFAULT_TRACKER, TRACKERS, run_tracking
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -47,7 +47,7 @@ def main() -> None:
     parser.add_argument("--dataset", help="name for the output folder (default: parent folder of --gt-dir)")
     parser.add_argument("--size", choices=sorted(RFDETR_SIZES), default=DEFAULT_SIZE)
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--run-name", help="default: rfdetr-<size>-tiling-<mode>")
+    parser.add_argument("--run-name", help="default: rfdetr-<size>-tiling-<mode>[-pitch][-<tracker>][-stitch]")
     parser.add_argument("--tiling", choices=["auto", "on", "off"], default="auto",
                         help="auto: tile very wide frames (>= 2:1, e.g. panoramas), not 16:9 video")
     parser.add_argument("--pitch-dir", type=Path,
@@ -56,10 +56,12 @@ def main() -> None:
     parser.add_argument("--detections-from",
                         help="reuse cached detections from this run name (default with --pitch-dir: the same run "
                              "without '-pitch'), so only tracking + scoring re-run")
-    parser.add_argument("--tracker", default="bytetrack", help="bytetrack (default), ocsort, cbiou, botsort, sort")
+    parser.add_argument("--tracker", default=DEFAULT_TRACKER, choices=sorted(TRACKERS),
+                        help=f"default {DEFAULT_TRACKER} (+ its tuned settings); bytetrack was the earlier default")
     parser.add_argument("--tracker-args", type=json.loads, default=None,
                         help='extra tracker settings as JSON, e.g. \'{"lost_track_buffer": 125}\'')
-    parser.add_argument("--stitch", action="store_true", help="re-join broken tracks afterwards (stitch.py)")
+    parser.add_argument("--stitch", action=argparse.BooleanOptionalAction, default=True,
+                        help="re-join broken tracks afterwards (stitch.py); on by default, --no-stitch to turn off")
     parser.add_argument("--stitch-args", type=json.loads, default=None, help="stitching settings as JSON")
     parser.add_argument("--sequences", help="comma-separated subset (default: all)")
     parser.add_argument("--max-frames", type=int, help="only the first N frames of each clip (smoke tests)")
@@ -74,9 +76,15 @@ def main() -> None:
 
     gt_dir = args.gt_dir.resolve()
     dataset = args.dataset or gt_dir.parent.name
+    # Detections are cached in the base folder; each tracking variant gets its own folder (with a
+    # copy of the detections) so results of different trackers never overwrite each other. The old
+    # ByteTrack runs kept the plain base name.
     base_name = f"rfdetr-{args.size}-tiling-{args.tiling}"
-    run_name = args.run_name or (f"{base_name}-pitch" if args.pitch_dir else base_name)
-    detections_from = args.detections_from or (base_name if args.pitch_dir else None)
+    variant = ("-pitch" if args.pitch_dir else "") + \
+              ("" if args.tracker == "bytetrack" and not args.stitch else f"-{args.tracker}") + \
+              ("-stitch" if args.stitch else "")
+    run_name = args.run_name or base_name + variant
+    detections_from = args.detections_from or (base_name if run_name != base_name else None)
     out = REPO_ROOT / "outputs" / "eval" / dataset / run_name
     sequences = (args.sequences.split(",") if args.sequences
                  else sorted(p.stem for p in gt_dir.glob("*.txt") if (gt_dir / "clips" / f"{p.stem}.mp4").exists()))
@@ -93,21 +101,22 @@ def main() -> None:
         run_dir = out / seq
         print(f"=== {seq}", flush=True)
         t = time.perf_counter()
-        cached = run_dir / "detect.json"
-        source = out.parent / detections_from / seq if detections_from else None
-        if not cached.exists() and not args.redetect and source and (source / "detect.json").exists():
-            run_dir.mkdir(parents=True, exist_ok=True)
-            for name in ("detect.json", "frames.parquet", "detections.parquet"):
-                shutil.copy2(source / name, run_dir / name)
-            print(f"  reusing detections from {detections_from}", flush=True)
+        # Detections live in the base folder (det_dir) and are copied into this run's folder.
+        det_dir = out.parent / detections_from / seq if detections_from else run_dir
+        cached = det_dir / "detect.json"
         if cached.exists() and not args.redetect:
             mode = json.loads(cached.read_text()).get("tiling", {}).get("mode", "off")  # old runs: no tiling
             if mode != args.tiling:
                 print(f"  cached detections used tiling={mode}, requested {args.tiling}: re-detecting", flush=True)
         if args.redetect or not cached.exists() or \
                 json.loads(cached.read_text()).get("tiling", {}).get("mode", "off") != args.tiling:
-            run_detection(video, run_dir, size=args.size, device=args.device, max_frames=args.max_frames,
+            run_detection(video, det_dir, size=args.size, device=args.device, max_frames=args.max_frames,
                           tiling=args.tiling)
+        if det_dir != run_dir:
+            run_dir.mkdir(parents=True, exist_ok=True)
+            for name in ("detect.json", "frames.parquet", "detections.parquet"):
+                shutil.copy2(det_dir / name, run_dir / name)
+            print(f"  using detections from {detections_from}", flush=True)
         detect_s = time.perf_counter() - t
         t = time.perf_counter()
         run_tracking(run_dir, pitch=args.pitch_dir / f"{seq}.json" if args.pitch_dir else None,

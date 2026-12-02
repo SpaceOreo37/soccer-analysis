@@ -57,6 +57,8 @@ def default_fetch(script: str, args: list[str]) -> list[str]:
     if name == "evaluate_mot.py":
         run = arg_value(args, "--run-name") or (
             f"rfdetr-{arg_value(args, '--size', 'medium')}-tiling-{arg_value(args, '--tiling', 'auto')}")
+        if not arg_value(args, "--run-name"):
+            run += "*"  # evaluate_mot adds -pitch / -<tracker> / -stitch to the default name
         return [f"outputs/eval/*/{run}/results-*", f"outputs/eval/*/{run}/config-*"]
     if name == "run_pipeline.py" and "--source" in args:
         run = arg_value(args, "--run-name") or f"rfdetr-{arg_value(args, '--size', 'medium')}"

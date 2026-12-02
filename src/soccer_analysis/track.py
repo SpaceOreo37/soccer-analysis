@@ -1,10 +1,17 @@
-"""Stage 2: multi-object tracking of persons with ByteTrack (Roboflow `trackers`, Apache-2.0).
+"""Stage 2: multi-object tracking of persons (Roboflow `trackers`, Apache-2.0).
+
+Default (decided 2026-12-01): **OC-SORT** (lost_track_buffer 150, GIoU) + offline **stitching**
+(stitch.py). On SoccerTrack v2 it beat ByteTrack (test HOTA 33.7 -> 36.3, ID switches -60%).
+OC-SORT is like ByteTrack below but corrects its motion model with the actual detections
+after an occlusion ("observation-centric"), so tracks survive players crossing better; it uses
+only detections at or above the operating threshold (no low-confidence second pass).
+Other trackers: `tracker="bytetrack" | "cbiou" | "botsort" | "sort"`.
 
 Input:  <run_dir>/detect.json + detections.parquet (from any detector: RF-DETR or the YOLO
         baseline export; that's what lets us compare detectors with the *same* tracker).
 Output: <run_dir>/track.json + tracks.parquet.
 
-How ByteTrack works, briefly: a Kalman filter predicts where each existing track's box will
+How ByteTrack (the earlier default) works, briefly: a Kalman filter predicts where each existing track's box will
 be in the next frame. Detections are then matched to those predictions by box overlap (IoU),
 first the confident ones, then, in a second pass, the low-confidence ones, which often belong
 to partly hidden players. Unmatched confident detections start new tracks. A track that goes
@@ -44,6 +51,9 @@ TRACKERS = {
     "botsort": "BoTSORTTracker",
     "sort": "SORTTracker",
 }
+DEFAULT_TRACKER = "ocsort"
+# Per-tracker defaults chosen on the 8 non-test SoccerTrack v2 clips; `tracker_args` override them.
+TRACKER_DEFAULTS = {"ocsort": {"lost_track_buffer": 150, "iou": "giou"}}
 
 
 def run_tracking(
@@ -53,9 +63,9 @@ def run_tracking(
     minimum_iou_threshold: float = 0.1,
     dedupe_iou: float = 0.7,
     pitch: Path | None = None,
-    tracker: str = "bytetrack",
+    tracker: str = DEFAULT_TRACKER,
     tracker_args: dict | None = None,
-    stitch: bool = False,
+    stitch: bool = True,
     stitch_args: dict | None = None,
 ) -> Path:
     """`tracker`: a key of TRACKERS. `tracker_args`: extra constructor arguments that override
@@ -84,7 +94,7 @@ def run_tracking(
         "enable_cmc": False,  # camera-motion compensation needs the video frames; off for saved detections
     }
     config = {k: v for k, v in config.items() if k in accepted}  # each tracker takes a different subset
-    for k, v in (tracker_args or {}).items():
+    for k, v in {**TRACKER_DEFAULTS.get(tracker, {}), **(tracker_args or {})}.items():
         if k == "iou" and isinstance(v, str):  # box-overlap measure by name: iou, giou, diou, ciou, biou
             v = getattr(trackers, {"iou": "IoU", "giou": "GIoU", "diou": "DIoU", "ciou": "CIoU", "biou": "BIoU"}[v])()
         if k not in accepted:
@@ -148,7 +158,7 @@ def run_tracking(
         "run_name": run_dir.name,
         "created": datetime.now().isoformat(timespec="seconds"),
         "tracker": f"{TRACKERS[tracker]} (trackers)",
-        "tracker_args": tracker_args or {},
+        "tracker_args": {**TRACKER_DEFAULTS.get(tracker, {}), **(tracker_args or {})},
         "config": {k: v if isinstance(v, (int, float, str, bool)) else type(v).__name__ for k, v in config.items()},
         "input": "detections.parquet (label == 'person')",
         "dedupe_iou": dedupe_iou,

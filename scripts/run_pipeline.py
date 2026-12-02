@@ -25,7 +25,7 @@ from pathlib import Path
 from soccer_analysis.detect import DEFAULT_SIZE, RFDETR_SIZES, run_detection
 from soccer_analysis.render import render_run
 from soccer_analysis.stats import run_stats
-from soccer_analysis.track import run_tracking
+from soccer_analysis.track import DEFAULT_TRACKER, TRACKERS, run_tracking
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 STAGES = ("detect", "track", "render")
@@ -39,10 +39,12 @@ def main() -> None:
     parser.add_argument("--run-name", help="default: rfdetr-<size>")
     parser.add_argument("--stages", default=",".join(STAGES), help=f"comma-separated subset of {STAGES}")
     parser.add_argument("--max-frames", type=int, help="only the first N frames (smoke tests)")
-    parser.add_argument("--tracker", default="bytetrack", help="bytetrack (default), ocsort, cbiou, botsort, sort")
+    parser.add_argument("--tracker", default=DEFAULT_TRACKER, choices=sorted(TRACKERS),
+                        help=f"default {DEFAULT_TRACKER} (+ its tuned settings); bytetrack was the earlier default")
     parser.add_argument("--tracker-args", type=json.loads, default=None,
                         help='extra tracker settings as JSON, e.g. \'{"lost_track_buffer": 150, "iou": "giou"}\'')
-    parser.add_argument("--stitch", action="store_true", help="re-join broken tracks afterwards (stitch.py)")
+    parser.add_argument("--stitch", action=argparse.BooleanOptionalAction, default=True,
+                        help="re-join broken tracks afterwards (stitch.py); on by default, --no-stitch to turn off")
     parser.add_argument("--pitch", type=Path,
                         help="pitch outline JSON for a fixed camera (configs/pitch/...): drop people off the pitch")
     parser.add_argument("--tiling", choices=["auto", "on", "off"], default="auto",
