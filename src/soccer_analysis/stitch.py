@@ -20,6 +20,13 @@ Optional **shirt colour** (appearance.py; `colour=True` in track.py):
    sign of an ID swap: the mean colour of the `COLOUR_WINDOW` described boxes before a frame
    is compared with the mean after it; peaks above `SPLIT_DIST` become cut points.
 6. Joins are only allowed between tracks whose end/start colours are within `LINK_DIST`.
+8. **Hole merging** (`hole_max` > 0): OC-SORT sometimes keeps a player's track alive through a
+   pause while a short second track covers the pause; the player then "flickers" between two
+   IDs. A short track lying entirely inside a gap of a longer track, close to it at both ends
+   (and similar in colour), is given the longer track's ID.
+9. **Gap-filled duplicates** (`filled_dup_iou` > 0): a filled box that overlaps a real
+   detection of *another* track in the same frame is dropped (it was a guess, and the player
+   was actually tracked by the other track there).
 7. Optional second pass for **long gaps** (`long_gap` > `max_gap`): the same matching for
    gaps between max_gap and long_gap frames, with its own distance and colour limits; the end
    speed is only trusted for `LONG_MOMENTUM` frames. Long gaps aren't filled with boxes.
@@ -48,6 +55,14 @@ LONG_BASE_DIST = 2.0
 LONG_SPEED_SLACK = 1.0
 LONG_LINK_DIST = 0.6
 LONG_MOMENTUM = 25    # frames of end speed used to predict across a long gap
+# Hole merging: a short track that lies entirely inside a gap of another track (and lines up with
+# it at both ends) gets that track's ID. 0 = off.
+HOLE_MAX = 0          # longest hole (frames) that may be filled this way
+HOLE_BASE_DIST = 1.0  # box heights allowed at each end with no time gap
+HOLE_SPEED_SLACK = 1.5
+# Drop gap-filled (interpolated) boxes that overlap a real box of another track (IoU above this);
+# 0 = keep them all.
+FILLED_DUP_IOU = 0.0
 
 
 def attach_colour(tracks: pl.DataFrame, appearance: pl.DataFrame) -> pl.DataFrame:
@@ -187,7 +202,9 @@ def stitch_tracks(tracks: pl.DataFrame, fps: float, max_gap: int = MAX_GAP, base
                   split_dist: float = SPLIT_DIST, link_dist: float = LINK_DIST,
                   long_gap: int = LONG_GAP, long_base_dist: float = LONG_BASE_DIST,
                   long_speed_slack: float = LONG_SPEED_SLACK, long_link_dist: float = LONG_LINK_DIST,
-                  long_momentum: int = LONG_MOMENTUM) -> tuple[pl.DataFrame, dict]:
+                  long_momentum: int = LONG_MOMENTUM, hole_max: int = HOLE_MAX,
+                  hole_base_dist: float = HOLE_BASE_DIST, hole_speed_slack: float = HOLE_SPEED_SLACK,
+                  filled_dup_iou: float = FILLED_DUP_IOU) -> tuple[pl.DataFrame, dict]:
     """Return (tracks with joined IDs, summary). Input columns: frame, track_id, x1, y1, x2, y2, ...
     If the input has colour columns (attach_colour), tracks are first split at colour changes
     and joins are limited to similar colours; the colour columns are dropped from the output.
@@ -207,25 +224,115 @@ def stitch_tracks(tracks: pl.DataFrame, fps: float, max_gap: int = MAX_GAP, base
         long_links = _find_links(tracks, cols, fps, max_gap + 1, long_gap, long_base_dist, long_speed_slack,
                                  height_ratio, long_link_dist, colour_window, momentum_frames=long_momentum)
         tracks = _apply_links(tracks, long_links)
+    holes = 0
+    if hole_max > 0:
+        tracks, holes = _merge_holes(tracks, cols, fps, hole_max, hole_base_dist, hole_speed_slack, link_dist,
+                                     colour_window)
     out = tracks.drop(cols)
 
-    filled = 0
-    if interpolate_gap > 0 and (links or long_links):
-        out, filled = _interpolate(out, interpolate_gap)
-    summary = {"links": len(links), "long_links": len(long_links), "tracks_before": n_before,
+    filled = dropped = 0
+    if interpolate_gap > 0 and (links or long_links or holes):
+        out, added = _interpolate(out, interpolate_gap)
+        if filled_dup_iou > 0 and len(added):
+            added, dropped = _drop_filled_duplicates(out, added, filled_dup_iou)
+        filled = len(added)
+        out = pl.concat([out, added]) if len(added) else out
+    summary = {"links": len(links), "long_links": len(long_links), "hole_merges": holes,
+               "filled_duplicates_dropped": dropped, "tracks_before": n_before,
                "tracks_after": int(out["track_id"].n_unique()),
                "interpolated_boxes": filled, "max_gap": max_gap, "base_dist": base_dist,
                "speed_slack": speed_slack, "height_ratio": height_ratio, "interpolate_gap": interpolate_gap,
                "long_gap": long_gap,
                **({"long_base_dist": long_base_dist, "long_speed_slack": long_speed_slack,
                    "long_link_dist": long_link_dist, "long_momentum": long_momentum} if long_gap > max_gap else {}),
+               **({"hole_max": hole_max, "hole_base_dist": hole_base_dist, "hole_speed_slack": hole_speed_slack}
+                  if hole_max > 0 else {}),
+               "filled_dup_iou": filled_dup_iou,
                "colour": bool(cols), "colour_cuts": n_cuts,
                **({"colour_window": colour_window, "split_dist": split_dist, "link_dist": link_dist} if cols else {})}
     return out.sort("frame", "track_id"), summary
 
 
-def _interpolate(tracks: pl.DataFrame, max_gap: int) -> tuple[pl.DataFrame, int]:
-    """Linearly fill missing frames (gaps <= max_gap) inside each track."""
+def _merge_holes(tracks: pl.DataFrame, cols: list[str], fps: float, max_hole: int, base_dist: float,
+                 speed_slack: float, link_dist: float, colour_window: int) -> tuple[pl.DataFrame, int]:
+    """Give a short track the ID of a longer track whose gap it fills (see step 8). Greedy, best first."""
+    from soccer_analysis.appearance import bhattacharyya
+
+    info = {}
+    for (tid,), g in tracks.sort("frame").group_by("track_id", maintain_order=True):
+        colour = None
+        if cols:
+            has = g.filter(pl.col(cols[0]).is_not_null()).select(cols).to_numpy()
+            colour = has.mean(axis=0) if len(has) else None
+        info[tid] = {"frames": g["frame"].to_numpy(), "feet": _foot(g),
+                     "h": (g["y2"] - g["y1"]).to_numpy(), "colour": colour, "g": g}
+    candidates = []
+    for b, B in info.items():
+        b0, b1 = B["frames"][0], B["frames"][-1]
+        if b1 - b0 + 1 > max_hole:
+            continue
+        for a, A in info.items():
+            if a == b or A["frames"][0] >= b0 or A["frames"][-1] <= b1:
+                continue
+            k = int(np.searchsorted(A["frames"], b0))
+            if k == 0 or k >= len(A["frames"]) or A["frames"][k] <= b1:
+                continue  # A has frames inside B's span: not a hole
+            hole = A["frames"][k] - A["frames"][k - 1] - 1
+            if hole > max_hole:
+                continue
+            gap_in, gap_out = b0 - A["frames"][k - 1], A["frames"][k] - b1
+            h_in = (A["h"][k - 1] + B["h"][0]) / 2
+            h_out = (A["h"][k] + B["h"][-1]) / 2
+            d_in = np.linalg.norm(A["feet"][k - 1] - B["feet"][0]) / h_in
+            d_out = np.linalg.norm(A["feet"][k] - B["feet"][-1]) / h_out
+            if d_in > base_dist + speed_slack * gap_in / fps or d_out > base_dist + speed_slack * gap_out / fps:
+                continue
+            if A["colour"] is not None and B["colour"] is not None and \
+                    float(bhattacharyya(A["colour"], B["colour"])) > link_dist:
+                continue
+            candidates.append((d_in + d_out, b, a))
+    merged: dict = {}
+    taken_frames = {tid: set(I["frames"].tolist()) for tid, I in info.items()}
+    for _, b, a in sorted(candidates):
+        if b in merged or a in merged:
+            continue
+        root = a
+        while root in merged:
+            root = merged[root]
+        if taken_frames[root] & taken_frames[b]:
+            continue
+        merged[b] = root
+        taken_frames[root] |= taken_frames[b]
+    if not merged:
+        return tracks, 0
+
+    def final(tid):
+        while tid in merged:
+            tid = merged[tid]
+        return tid
+
+    mapping = {tid: final(tid) for tid in info}
+    return tracks.with_columns(pl.col("track_id").replace_strict(mapping)), len(merged)
+
+
+def _drop_filled_duplicates(real: pl.DataFrame, added: pl.DataFrame, iou_threshold: float) -> tuple[pl.DataFrame, int]:
+    """Drop filled boxes overlapping (IoU > threshold) a real box of another track in the same frame."""
+    pairs = added.with_row_index("_row").join(
+        real.select("frame", pl.col("track_id").alias("_tid"), pl.col("x1").alias("_x1"), pl.col("y1").alias("_y1"),
+                    pl.col("x2").alias("_x2"), pl.col("y2").alias("_y2")),
+        on="frame").filter(pl.col("track_id") != pl.col("_tid"))
+    iw = (pl.min_horizontal("x2", "_x2") - pl.max_horizontal("x1", "_x1")).clip(lower_bound=0)
+    ih = (pl.min_horizontal("y2", "_y2") - pl.max_horizontal("y1", "_y1")).clip(lower_bound=0)
+    area = (pl.col("x2") - pl.col("x1")) * (pl.col("y2") - pl.col("y1"))
+    area2 = (pl.col("_x2") - pl.col("_x1")) * (pl.col("_y2") - pl.col("_y1"))
+    bad = pairs.with_columns((iw * ih / (area + area2 - iw * ih)).alias("_iou")) \
+        .filter(pl.col("_iou") > iou_threshold)["_row"].unique()
+    keep = added.with_row_index("_row").filter(~pl.col("_row").is_in(bad.implode())).drop("_row")
+    return keep, len(added) - len(keep)
+
+
+def _interpolate(tracks: pl.DataFrame, max_gap: int) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Linearly fill missing frames (gaps <= max_gap) inside each track. Returns (tracks, added rows)."""
     extra = []
     for (tid,), g in tracks.sort("frame").group_by("track_id", maintain_order=True):
         f = g["frame"].to_numpy()
@@ -244,6 +351,5 @@ def _interpolate(tracks: pl.DataFrame, max_gap: int) -> tuple[pl.DataFrame, int]
                 "confidence": np.full(len(missing), min(conf[k], conf[k + 1])),
             }, schema=tracks.schema))
     if not extra:
-        return tracks, 0
-    added = pl.concat(extra)
-    return pl.concat([tracks, added]), len(added)
+        return tracks, tracks.clear()
+    return tracks, pl.concat(extra)

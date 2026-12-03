@@ -202,7 +202,11 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   the 8 non-test clips. Test HOTA 36.3 → 37.8.
 - **Long-gap re-joining (default since 2026-12-02):** a second stitching pass joins gaps of
   2–10 s (`LONG_GAP` 250 frames, `LONG_BASE_DIST` 2.0 box heights, colour limit 0.6, no gap
-  filling; `"long_gap": 0` in `--stitch-args` turns it off). Test HOTA 37.8 → 39.4. SoccerTrack appearance files are cached in
+  filling; `"long_gap": 0` in `--stitch-args` turns it off). Test HOTA 37.8 → 39.4.
+- **Tried, no gain (2026-12-02), off by default:** hole merging (`hole_max`) and dropping gap-filled
+  duplicates (`filled_dup_iou`) in `stitch.py`. Diagnosis: "flicker" is mostly occlusion between
+  two *different* players (88% of "covering" tracks are the neighbour's), not one player with two
+  tracks. See `docs/eval-results.md`. SoccerTrack appearance files are cached in
   `outputs/eval/soccertrack-v2/rfdetr-medium-tiling-auto/<seq>/` on both machines. Motion-only trackers run on
   saved detections, so tracker experiments run on the Mac in about a minute; `enable_cmc` is off
   (needs frames).

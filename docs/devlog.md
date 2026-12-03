@@ -665,3 +665,25 @@ See `docs/pitch-keypoints.md`.
   filter) → 36.3 (OC-SORT + stitching) → 37.8 (shirt colours) → **39.4** (long-gap re-joining).
 - Next ideas for swaps/flicker: merge two tracks that take turns on one player (overlap-aware
   stitching), per-player appearance (a permissively licensed re-ID model), or jersey numbers.
+
+## 2026-12-02 (later): Flicker: diagnosed, merge fixes built, no gain
+
+- Owner asked to fix flicker by merging tracks that keep trading the same player. Diagnosed
+  first with the labels (8 tuning clips, 915 flicker events):
+  - 60%: two labelled players overlapping; IDs exchange for ~2 frames and switch back
+    (box-matching ambiguity during occlusion). Merging would glue two players together.
+  - 19%: duplicate track on one player: in **100%** of these, one box is **gap-filled**
+    (stitching invented it while another track really had the player).
+  - 20%: the player's track pauses ~1 s and another track covers it, but that track is the
+    neighbouring player's long track 88% of the time (only 1% is a short piece in the gap).
+- Built both possible fixes anyway (off by default):
+  - **hole merge** (short track inside another's gap, lining up at both ends + colour);
+  - **drop gap-filled boxes** that overlap another track's real box.
+  With both off, results are identical (39.408).
+- Tuning: duplicate dropping hurts (41.97 → 41.91; it creates gaps, ID switches 2,112 → 2,738);
+  hole merge 41.970 → 41.973 (≈20 merges in 8 clips). **Test once (hole ≤ 250): 39.408 → 39.413.**
+  Defaults unchanged. Mac only.
+- Lesson: most remaining ID errors happen **during occlusions between two different players**.
+  Next options: a permissively licensed re-ID model (tells individuals apart, incl. teammates),
+  or tracking in pitch coordinates (metres) via the homography, so crossing paths are judged in
+  real distances.

@@ -283,3 +283,39 @@ Per clip: M7 HOTA 41.4 → 42.2 (track IDs 84 → 49); M9 33.6 → 36.2 (176 →
 **Summary of the test split so far:** baseline 19.3 → tiling 30.1 → pitch filter 33.7 →
 OC-SORT + stitching 36.3 → shirt colours 37.8 → long-gap re-joining **39.4**.
 Remaining: swaps between nearby players (mostly teammates, same colours) and flicker.
+
+### 2026-12-02: "flicker" fixes: hole merging + dropping gap-filled duplicates (no gain; off)
+
+Flicker = a labelled player switches from our track A to B and back to A within 2 s
+(915 of the 3,405 remaining ID changes on the 8 tuning clips). Diagnosis with the labels:
+
+| Flicker type (tuning clips) | Share | Back after (median) |
+|---|---|---|
+| Two labelled players overlapping, IDs exchanged | 48% | 2 frames |
+| Two labelled players overlapping, old ID on nobody | 12% | 2 frames |
+| One player, duplicate track (always a **gap-filled** box over a real one) | 19% | 3 frames |
+| One player, old track paused, another track covers the pause | 20% | 26 frames |
+
+In the "paused" type, the covering track is a short piece inside the gap only 1% of the time;
+88% of the time it is the **neighbouring player's long track** (the front player's box covers
+the hidden player). So flicker is mostly **occlusion between two different players**, not one
+player with two tracks. Merging tracks can't fix that.
+
+Built and tuned anyway (`stitch.py`, both off by default):
+
+| Tuning clips (8) | HOTA | AssA | IDF1 | ID switches |
+|---|---|---|---|---|
+| Current default | 41.970 | 28.85 | 45.94 | 2,112 |
+| Drop gap-filled boxes overlapping another track's real box (IoU > 0.5) | 41.909 | 28.84 | 45.91 | 2,738 |
+| Same, IoU > 0.3 | 41.847 | 28.83 | 45.89 | 2,806 |
+| Hole merge, holes ≤ 50 frames | 41.973 | 28.85 | 45.95 | 2,108 |
+| Hole merge, ≤ 125 frames | 41.973 | 28.85 | 45.95 | 2,102 |
+| **Hole merge, ≤ 250 frames (best)** | **41.973** | 28.85 | 45.95 | 2,101 |
+
+Dropping filled boxes creates new gaps (more ID switches). Test, scored once with the best
+(hole merge ≤ 250): **HOTA 39.408 → 39.413** (5 merges on the two clips): no real change, so the
+default stays as it was (`HOLE_MAX = 0`, `FILLED_DUP_IOU = 0`).
+
+**What would help instead:** keeping IDs right **through occlusions** between nearby players,
+e.g. a re-ID appearance model that can tell individuals (incl. teammates) apart, or using the
+pitch position (homography) so two players' predicted paths are compared in metres.
