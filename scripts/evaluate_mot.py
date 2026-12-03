@@ -33,7 +33,7 @@ from soccer_analysis.appearance import run_appearance
 from soccer_analysis.detect import DEFAULT_SIZE, RFDETR_SIZES, run_detection
 from soccer_analysis.evaluate import (SUMMARY_COLUMNS, evaluate, frames_processed, read_mot, tracks_to_mot,
                                       write_mot)
-from soccer_analysis.track import DEFAULT_TRACKER, TRACKERS, run_tracking
+from soccer_analysis.track import DEFAULT_SPACE, DEFAULT_TRACKER, SPACES, TRACKERS, run_tracking
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,12 +48,23 @@ def main() -> None:
     parser.add_argument("--dataset", help="name for the output folder (default: parent folder of --gt-dir)")
     parser.add_argument("--size", choices=sorted(RFDETR_SIZES), default=DEFAULT_SIZE)
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--run-name", help="default: rfdetr-<size>-tiling-<mode>[-pitch][-<tracker>][-stitch]")
+    parser.add_argument("--run-name",
+                        help="default: rfdetr-<size>-tiling-<mode>[-pitch][-<tracker>][-stitch][-colour][-gated]")
     parser.add_argument("--tiling", choices=["auto", "on", "off"], default="auto",
                         help="auto: tile very wide frames (>= 2:1, e.g. panoramas), not 16:9 video")
     parser.add_argument("--pitch-dir", type=Path,
                         help="folder with <seq>.json pitch outlines (configs/pitch/<dataset>): drop people off "
                              "the pitch before tracking; run name gets '-pitch'")
+    parser.add_argument("--calib-dir", type=Path,
+                        help="folder with <seq>.json pitch calibrations (configs/calib/<dataset>): positions in "
+                             "metres (pitch_x/pitch_y); the tracker uses them (--space); run name gets '-gated'")
+    parser.add_argument("--space", choices=SPACES,
+                        help=f"gated: image boxes + a penalty for matches far apart on the pitch; pitch: track "
+                             f"boxes in metres; image: ignore the calibration when tracking "
+                             f"(default: {DEFAULT_SPACE} with --calib-dir, else image)")
+    parser.add_argument("--space-args", type=json.loads, default=None,
+                        help='settings for --space, e.g. gated \'{"gate_m": 3, "weight": 0.05}\', '
+                             'pitch \'{"box_m": 1.0, "box_frac": 0.1}\'')
     parser.add_argument("--detections-from",
                         help="reuse cached detections from this run name (default with --pitch-dir: the same run "
                              "without '-pitch'), so only tracking + scoring re-run")
@@ -87,6 +98,9 @@ def main() -> None:
     variant = ("-pitch" if args.pitch_dir else "") + \
               ("" if args.tracker == "bytetrack" and not args.stitch else f"-{args.tracker}") + \
               ("-stitch" if args.stitch else "") + ("-colour" if args.stitch and args.colour else "")
+    space = args.space or (DEFAULT_SPACE if args.calib_dir else "image")
+    if args.calib_dir:
+        variant += {"gated": "-gated", "pitch": "-pitchspace", "image": "-calib"}[space]
     run_name = args.run_name or base_name + variant
     detections_from = args.detections_from or (base_name if run_name != base_name else None)
     out = REPO_ROOT / "outputs" / "eval" / dataset / run_name
@@ -98,6 +112,10 @@ def main() -> None:
         missing = [s for s in sequences if not (args.pitch_dir / f"{s}.json").exists()]
         if missing:
             raise SystemExit(f"No pitch outline in {args.pitch_dir} for: {', '.join(missing)}")
+    if args.calib_dir:
+        missing = [s for s in sequences if not (args.calib_dir / f"{s}.json").exists()]
+        if missing:
+            raise SystemExit(f"No pitch calibration in {args.calib_dir} for: {', '.join(missing)}")
 
     timings: dict[str, dict[str, float]] = {}
     for seq in sequences:
@@ -129,7 +147,9 @@ def main() -> None:
         t = time.perf_counter()
         run_tracking(run_dir, pitch=args.pitch_dir / f"{seq}.json" if args.pitch_dir else None,
                      tracker=args.tracker, tracker_args=args.tracker_args,
-                     stitch=args.stitch, stitch_args=args.stitch_args, colour=args.colour)
+                     stitch=args.stitch, stitch_args=args.stitch_args, colour=args.colour,
+                     calib=args.calib_dir / f"{seq}.json" if args.calib_dir else None, space=space,
+                     space_args=args.space_args)
         track_s = time.perf_counter() - t
 
         n = frames_processed(run_dir)
@@ -175,6 +195,9 @@ def main() -> None:
         "tiling": args.tiling,
         "pitch_dir": str(args.pitch_dir) if args.pitch_dir else None,
         "detections_from": detections_from,
+        "calib_dir": str(args.calib_dir) if args.calib_dir else None,
+        "space": space,
+        "space_args": args.space_args,
         "tracker": args.tracker,
         "tracker_args": args.tracker_args,
         "stitch": args.stitch,

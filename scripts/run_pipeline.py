@@ -28,7 +28,7 @@ from soccer_analysis.detect import DEFAULT_SIZE, RFDETR_SIZES, run_detection
 from soccer_analysis.appearance import run_appearance
 from soccer_analysis.render import render_run
 from soccer_analysis.stats import run_stats
-from soccer_analysis.track import DEFAULT_TRACKER, TRACKERS, run_tracking
+from soccer_analysis.track import DEFAULT_SPACE, DEFAULT_TRACKER, SPACES, TRACKERS, run_tracking
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 STAGES = ("detect", "appearance", "track", "render")
@@ -54,6 +54,13 @@ def main() -> None:
                         help="re-join broken tracks afterwards (stitch.py); on by default, --no-stitch to turn off")
     parser.add_argument("--pitch", type=Path,
                         help="pitch outline JSON for a fixed camera (configs/pitch/...): drop people off the pitch")
+    parser.add_argument("--calib", type=Path,
+                        help="pitch calibration JSON for a fixed camera (configs/calib/...): positions in metres "
+                             "(pitch_x, pitch_y in tracks.parquet), used by the tracker (--space)")
+    parser.add_argument("--space", choices=SPACES,
+                        help=f"gated: image boxes + a penalty for matches far apart on the pitch; pitch: track "
+                             f"boxes in metres; image: ignore the calibration when tracking "
+                             f"(default: {DEFAULT_SPACE} with --calib, else image)")
     parser.add_argument("--tiling", choices=["auto", "on", "off"], default="auto",
                         help="auto: tile very wide frames (>= 2:1, e.g. panoramas), not 16:9 video")
     args = parser.parse_args()
@@ -80,7 +87,7 @@ def main() -> None:
     if "track" in stages:
         t = time.perf_counter()
         run_tracking(run_dir, pitch=args.pitch, tracker=args.tracker, tracker_args=args.tracker_args,
-                     stitch=args.stitch, colour=args.colour)
+                     stitch=args.stitch, colour=args.colour, calib=args.calib, space=args.space)
         print(f"track:  {time.perf_counter() - t:.1f} s")
     if "render" in stages:
         t = time.perf_counter()

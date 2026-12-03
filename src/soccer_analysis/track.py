@@ -30,6 +30,23 @@ Optional pitch filter (`pitch=`, see pitch.py): person boxes whose foot point is
 pitch outline (+ a small margin) are removed before tracking, so benches, coaches and
 spectators never become tracks.
 
+Optional **pitch calibration** (`calib=`, see calibration.py; fixed cameras): every track box
+gets its position on the pitch in metres (`pitch_x`, `pitch_y` in tracks.parquet; used by the
+radar view, radar.py), and the tracker uses it, depending on `space`:
+- "gated" (default with a calibration, decided 2026-12-02): the tracker still matches image
+  boxes, but the box similarity (GIoU) loses `GATE_WEIGHT` for every metre beyond `GATE_M`
+  between the predicted and the detected foot point on the pitch. Two players who overlap in
+  the image while standing metres apart (one behind the other) are then less likely to swap.
+  SoccerTrack v2, 8 non-test clips: HOTA 41.97 -> 42.41.
+- "pitch": the tracker is given, for each person, a box around their foot point *in metres*
+  instead of their image box (at least `PITCH_BOX_M`, larger where the position is uncertain:
+  foot point +- `PITCH_BOX_FRAC` x box height mapped to metres; on the far side 1 px ~ 0.5 m of
+  depth). Worse on SoccerTrack (best 39.5 vs 42.0): the image box's size and shape help tell
+  neighbours apart, and foot points of partly hidden players are metres off on the far side.
+  The tracker returns the input detections, so each pitch box is mapped back to its image box.
+- "image": the calibration is only used for pitch_x/pitch_y.
+Stitching still measures in box heights by default (metres were worse; see stitch.py).
+
 The ball is not tracked here. A tiny, fast ball needs a different approach (later phase).
 """
 
@@ -56,6 +73,53 @@ TRACKERS = {
 DEFAULT_TRACKER = "ocsort"
 # Per-tracker defaults chosen on the 8 non-test SoccerTrack v2 clips; `tracker_args` override them.
 TRACKER_DEFAULTS = {"ocsort": {"lost_track_buffer": 150, "iou": "giou"}}
+# Tracking on the pitch (space="pitch"): size of each person's box in metres (see the docstring).
+PITCH_BOX_M = 1.0
+PITCH_BOX_FRAC = 0.1
+# The tracker's motion filter (Kalman) has noise settings made for pixel-sized numbers, so pitch
+# positions are given to it as a top-down "radar image" with this many pixels per metre.
+PITCH_PX_PER_M = 20.0
+SPACES = ("image", "pitch", "gated")
+DEFAULT_SPACE = "gated"  # with a calibration (decided 2026-12-02 on the 8 non-test clips)
+
+
+GATE_M = 3.0          # space="gated": metres between foot points allowed for free ...
+GATE_WEIGHT = 0.05    # ... and the similarity lost for every metre beyond that (tuned on the 8 non-test clips)
+
+
+def make_gated_similarity(inner, pmap, gate_m: float = GATE_M, weight: float = GATE_WEIGHT):
+    """Box similarity (e.g. GIoU) minus `weight` per metre that the two foot points are apart on
+    the pitch beyond `gate_m`. Two boxes that overlap in the image but belong to people standing
+    metres apart (one behind the other) then don't match."""
+    from scipy.spatial.distance import cdist
+    from trackers.utils.iou import BaseIoU
+
+    class PitchGated(BaseIoU):
+        def _compute(self, boxes_1: np.ndarray, boxes_2: np.ndarray) -> np.ndarray:
+            sim = inner.compute(boxes_1, boxes_2)
+            d = cdist(pmap.feet_to_pitch(boxes_1), pmap.feet_to_pitch(boxes_2))
+            return sim - weight * np.clip(d - gate_m, 0, None)
+
+        def normalize_for_fusion(self, similarity_matrix: np.ndarray) -> np.ndarray:
+            return inner.normalize_for_fusion(similarity_matrix)
+
+    return PitchGated()
+
+
+def pitch_boxes(xyxy: np.ndarray, pmap, box_m: float = PITCH_BOX_M, box_frac: float = PITCH_BOX_FRAC,
+                px_per_m: float = PITCH_PX_PER_M) -> np.ndarray:
+    """Image boxes (N, 4) -> boxes on the pitch (N, 4), centred on the foot point, in pitch
+    metres x `px_per_m`."""
+    if len(xyxy) == 0:
+        return np.empty((0, 4), dtype=np.float32)
+    xyxy = np.asarray(xyxy, dtype=np.float64)
+    foot = np.stack([(xyxy[:, 0] + xyxy[:, 2]) / 2, xyxy[:, 3]], axis=1)
+    r = (box_frac * (xyxy[:, 3] - xyxy[:, 1]))[:, None]
+    offsets = np.array([[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]], dtype=np.float64)
+    pts = pmap.to_pitch((foot[:, None, :] + offsets[None] * r[:, :, None]).reshape(-1, 2)).reshape(-1, 5, 2)
+    centre = pts[:, 0]
+    half = np.maximum(np.abs(pts[:, 1:] - centre[:, None]).max(axis=1), box_m / 2)
+    return (np.concatenate([centre - half, centre + half], axis=1) * px_per_m).astype(np.float32)
 
 
 def run_tracking(
@@ -70,9 +134,14 @@ def run_tracking(
     stitch: bool = True,
     stitch_args: dict | None = None,
     colour: bool = True,
+    calib: Path | None = None,
+    space: str | None = None,
+    space_args: dict | None = None,
 ) -> Path:
     """`tracker`: a key of TRACKERS. `tracker_args`: extra constructor arguments that override
-    the defaults below (e.g. {"lost_track_buffer": 125})."""
+    the defaults below (e.g. {"lost_track_buffer": 125}). `calib`: pitch calibration JSON
+    (calibration.py). `space`: "pitch" (default with a calibration) or "image" (track image
+    boxes, the default without one). `space_args`: {"box_m": .., "box_frac": ..} for "pitch"."""
     import inspect
 
     import supervision as sv
@@ -103,6 +172,23 @@ def run_tracking(
         if k not in accepted:
             raise ValueError(f"{TRACKERS[tracker]} has no argument {k!r}")
         config[k] = v
+    pmap = None
+    if calib is not None:
+        from soccer_analysis.calibration import check_size, load_pitch_map
+        pmap = load_pitch_map(calib)
+        check_size(pmap, detect["video"]["width"], detect["video"]["height"], calib)
+    space = space or (DEFAULT_SPACE if pmap is not None else "image")
+    if space not in SPACES:
+        raise ValueError(f"space must be one of {SPACES}, not {space!r}")
+    if space != "image" and pmap is None:
+        raise ValueError(f"space={space!r} needs a pitch calibration (calib=)")
+    if space == "pitch":
+        box_args = {"box_m": PITCH_BOX_M, "box_frac": PITCH_BOX_FRAC, "px_per_m": PITCH_PX_PER_M, **(space_args or {})}
+    elif space == "gated":
+        box_args = {"gate_m": GATE_M, "weight": GATE_WEIGHT, **(space_args or {})}
+        if "iou" not in accepted:
+            raise ValueError(f"{TRACKERS[tracker]} has no box-similarity setting to gate")
+        config["iou"] = make_gated_similarity(config.get("iou") or trackers.IoU(), pmap, **box_args)
     tracker_obj = tracker_class(**config)
 
     persons = read_detections(run_dir).filter(pl.col("label") == "person")
@@ -130,13 +216,16 @@ def run_tracking(
                              class_id=np.zeros(len(xyxy), dtype=int))
         if len(dets) > 1:
             dets = dets.with_nms(threshold=dedupe_iou, class_agnostic=True)
+        if space == "pitch":  # the tracker sees boxes on the pitch; the image boxes ride along in `data`
+            dets = sv.Detections(xyxy=pitch_boxes(dets.xyxy, pmap, **box_args), confidence=dets.confidence,
+                                 class_id=dets.class_id, data={"image_xyxy": dets.xyxy})
         tracked = tracker_obj.update(dets)
         if len(tracked) == 0 or tracked.tracker_id is None:
             continue
         ok = tracked.tracker_id >= 0  # unconfirmed tracks come back with id -1
         if not ok.any():
             continue
-        b = tracked.xyxy[ok].astype(np.float32)
+        b = (tracked.data["image_xyxy"] if space == "pitch" else tracked.xyxy)[ok].astype(np.float32)
         rows.append(pl.DataFrame(
             {
                 "frame": np.full(int(ok.sum()), frame, dtype=np.int32),
@@ -150,6 +239,8 @@ def run_tracking(
     seconds = time.perf_counter() - t0
 
     tracks = pl.concat(rows) if rows else pl.DataFrame(schema=TRACKS_SCHEMA)
+    if pmap is not None:
+        tracks = add_pitch_positions(tracks, pmap)
     stitch_info = None
     if stitch:  # offline: re-join broken tracks (see stitch.py)
         from soccer_analysis.stitch import attach_colour, stitch_tracks
@@ -159,8 +250,12 @@ def run_tracking(
             if appearance is None:
                 raise FileNotFoundError(f"colour=True needs {run_dir / 'appearance.parquet'} (appearance stage)")
             tracks = attach_colour(tracks, appearance)
+        # Stitching measures distances in box heights; stitch_args {"metres": true} (worse on SoccerTrack) or
+        # {"veto_base_m": ..} use the pitch positions
         tracks, stitch_info = stitch_tracks(tracks, fps, **(stitch_args or {}))
         tracks = tracks.cast(TRACKS_SCHEMA)
+        if pmap is not None:  # stitching drops pitch_x/y; re-map every box, including gap-filled ones
+            tracks = add_pitch_positions(tracks, pmap)
     tracks.write_parquet(run_dir / "tracks.parquet")
     write_json(run_dir / "track.json", {
         "stage": "track",
@@ -172,9 +267,19 @@ def run_tracking(
         "input": "detections.parquet (label == 'person')",
         "dedupe_iou": dedupe_iou,
         "pitch_filter": pitch_info,
+        "calibration": pmap.info() if pmap is not None else None,
+        "space": space,
+        **({"space_args": box_args} if space != "image" else {}),
         "stitch": stitch_info,
         "unique_track_ids": int(tracks["track_id"].n_unique()) if len(tracks) else 0,
         "seconds": round(seconds, 2),
         "versions": {p: version(p) for p in ("trackers", "supervision")},
     })
     return run_dir
+
+
+def add_pitch_positions(tracks: pl.DataFrame, pmap) -> pl.DataFrame:
+    """Add pitch_x / pitch_y (metres) = each box's foot point mapped onto the pitch."""
+    xy = pmap.feet_to_pitch(tracks.select("x1", "y1", "x2", "y2").to_numpy())
+    return tracks.with_columns(pl.Series("pitch_x", xy[:, 0], dtype=pl.Float32),
+                               pl.Series("pitch_y", xy[:, 1], dtype=pl.Float32))

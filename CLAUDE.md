@@ -88,15 +88,19 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   pitch.py             pitch filter: drop people whose foot point is outside a pitch outline (fixed camera)
   appearance.py        shirt-colour histogram per person box (appearance.parquet), needs the video
   stitch.py            offline track stitching: re-join broken tracks + fill short gaps
+  calibration.py       pitch calibration: image pixels -> pitch metres (fisheye + homography + spline), fixed camera
+  radar.py             radar view: top-down pitch video of positions in metres
 configs/pitch/         pitch outlines (JSON polygons, committed): soccertrack-v2/<seq>.json from the dataset's
                        keypoints (scripts/pitch_from_keypoints.py); soccertrack-v2-hand/ = hand-marked (2 clips)
+configs/calib/         pitch calibrations (JSON: image<->metre points + lens), committed: soccertrack-v2/<seq>.json
 baseline/              pyproject.toml + uv.lock for the separate YOLO baseline environment
 scripts/               runnable entry points
   run_pipeline.py      OUR pipeline on a video, stage by stage (main env)
   compare_runs.py      metrics table + side-by-side video from saved run folders (main env)
   evaluate_mot.py      score the pipeline on MOT-labelled clips (SoccerTrack v2), on gladiator
   remote_job.py        background jobs on gladiator: start / status / fetch / list (survive disconnects)
-  pitch_from_keypoints.py  SoccerTrack raw/<seq>_keypoints.json -> configs/pitch/soccertrack-v2/<seq>.json
+  pitch_from_keypoints.py  SoccerTrack raw/<seq>_keypoints.json (+ lens) -> configs/pitch/ and configs/calib/
+  render_radar.py      radar (top-down pitch) video from a run's tracks in metres, optionally next to the GT
   extract_appearance.py    appearance stage for cached eval folders (several clips in parallel; gladiator)
   job_runner.ps1       (on gladiator) runs one background job; logs + status.json; keeps the PC awake
   check_gpu.py         quick PyTorch/GPU health check (also a test job)
@@ -203,6 +207,15 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
 - **Long-gap re-joining (default since 2026-12-02):** a second stitching pass joins gaps of
   2–10 s (`LONG_GAP` 250 frames, `LONG_BASE_DIST` 2.0 box heights, colour limit 0.6, no gap
   filling; `"long_gap": 0` in `--stitch-args` turns it off). Test HOTA 37.8 → 39.4.
+- **Pitch metres (2026-12-02; `--calib-dir configs/calib/soccertrack-v2` in evaluate_mot,
+  `--calib <json>` in run_pipeline):** every track box gets `pitch_x`/`pitch_y` (metres, foot
+  point mapped by `calibration.py`), and the tracker is **gated** (`--space gated`, the default
+  with a calibration): GIoU minus 0.05 per metre beyond 3 m between predicted and detected foot
+  points (`GATE_M`, `GATE_WEIGHT` in track.py). Test HOTA 39.4 → **39.9** (run name `...-gated`).
+  Tried and worse: tracking metre boxes (`--space pitch`, best 39.5 vs 42.0 on tuning) and
+  re-joining in metres or with a metre veto (`stitch_args` `metres` / `veto_base_m`, off): foot
+  points are noisy in depth on the far side (1 px ≈ 0.45 m), worst when partly hidden.
+  Radar video: `scripts/render_radar.py --run-dir ... --gt ... --calib ...`.
 - **Tried, no gain (2026-12-02), off by default:** hole merging (`hole_max`) and dropping gap-filled
   duplicates (`filled_dup_iou`) in `stitch.py`. Diagnosis: "flicker" is mostly occlusion between
   two *different* players (88% of "covering" tracks are the neighbour's), not one player with two
@@ -302,7 +315,8 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   then `... status eval-all` / `... fetch eval-all`. Or on gladiator itself:
   `.venv\Scripts\python.exe scripts\evaluate_mot.py --gt-dir data\soccertrack-v2\mot --device cuda --frame-base 0 --tag all`
   Calibration files (`raw/<seq>/*_keypoints.json` etc., small) are in `data/soccertrack-v2/raw/` on
-  gladiator and the Mac. Official splits: `--sequences 128057,132831 --tag test` (M7+M9, **headline number**),
+  gladiator and the Mac. Current best settings: add `--pitch-dir configs/pitch/soccertrack-v2
+  --calib-dir configs/calib/soccertrack-v2`. Official splits: `--sequences 128057,132831 --tag test` (M7+M9, **headline number**),
   `--sequences 117093,132877 --tag val` (M2+M10); the other six are training matches.
   Detections are cached per clip and per tiling mode (`--redetect` to redo); re-scoring takes about
   a minute. Full run: ~43 min untiled, roughly 2.5× longer tiled.
@@ -317,8 +331,10 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   players kept). Outlines now come from the dataset's keypoints for all 10 clips (test 33.7).
   **+ OC-SORT + stitching: test HOTA 36.3** (IDF1 37.4, ID switches −60%). ID keeping (AssA ~22)
   is still the weakest part. **+ shirt colours: test 37.8; + long-gap re-joining: test HOTA 39.4**
-  (AssA 25.7, IDF1 43.1; current default). Remaining ID errors are mostly swaps between nearby
-  players (often teammates) and two tracks flickering on one player.
+  (AssA 25.7, IDF1 43.1). **+ pitch calibration, gated tracker: test HOTA 39.9** (AssA 26.3,
+  IDF1 44.2; needs `--calib-dir configs/calib/soccertrack-v2`). Remaining ID errors are mostly
+  swaps between players really close together (often teammates): occlusion, not one player with
+  two tracks.
   See `docs/eval-results.md`.
 - Scoring library: `trackers.eval` (Apache-2.0, TrackEval port). Always sanity-check new
   datasets: frame base (0 vs 1) and a self-score of 100.

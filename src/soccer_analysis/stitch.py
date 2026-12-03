@@ -31,6 +31,18 @@ Optional **shirt colour** (appearance.py; `colour=True` in track.py):
    gaps between max_gap and long_gap frames, with its own distance and colour limits; the end
    speed is only trusted for `LONG_MOMENTUM` frames. Long gaps aren't filled with boxes.
 
+Optional **pitch metres** (`metres=True`, needs `pitch_x`/`pitch_y` columns from a calibration,
+see calibration.py): positions are foot points on the pitch, and the distance limits are in
+metres and metres per second (the `*_M` constants). Foot points on the far side are noisy in
+depth (one pixel there is ~0.5 m), so a track's end/start position and speed come from a
+straight-line fit over its last/first `VELOCITY_FRAMES` frames. Or keep box heights and add a
+**metre veto** (`veto_base_m` > 0) that refuses links too far apart on the pitch.
+Both are off by default: on SoccerTrack v2 (8 non-test clips) metres scored 40.7-41.6 vs 42.4
+in box heights, and any veto tight enough to matter lowered the score. Tracks end and start
+exactly when a player is partly hidden, and those foot points are worse (90th percentile
+1.4-1.8 m vs 0.8-1.1 m mid-track), so metre limits refuse correct links. Box heights are very
+forgiving in depth on the far side, which turns out to be what's needed.
+
 Our own code (Apache-2.0); uses scipy's linear_sum_assignment (BSD).
 """
 
@@ -60,6 +72,18 @@ LONG_MOMENTUM = 25    # frames of end speed used to predict across a long gap
 HOLE_MAX = 0          # longest hole (frames) that may be filled this way
 HOLE_BASE_DIST = 1.0  # box heights allowed at each end with no time gap
 HOLE_SPEED_SLACK = 1.5
+# The same limits in pitch metres (used when the tracks have pitch_x/pitch_y): metres allowed
+# with no gap, and extra metres per second of gap.
+BASE_DIST_M = 1.5
+SPEED_SLACK_M = 3.0
+LONG_BASE_DIST_M = 4.0
+LONG_SPEED_SLACK_M = 2.0
+HOLE_BASE_DIST_M = 2.0
+HOLE_SPEED_SLACK_M = 3.0
+# Image distances + a metre veto (veto_base_m > 0, needs pitch_x/pitch_y): a link is also refused
+# if the pitch positions are more than veto_base_m + veto_slack_m * gap seconds apart.
+VETO_BASE_M = 0.0     # 0 = off
+VETO_SLACK_M = 4.0
 # Drop gap-filled (interpolated) boxes that overlap a real box of another track (IoU above this);
 # 0 = keep them all.
 FILLED_DUP_IOU = 0.0
@@ -122,44 +146,80 @@ def _foot(df: pl.DataFrame) -> np.ndarray:
     return np.stack([((df["x1"] + df["x2"]) / 2).to_numpy(), df["y2"].to_numpy()], axis=1)
 
 
+def _positions(df: pl.DataFrame, metres: bool) -> tuple[np.ndarray, np.ndarray]:
+    """(positions (N, 2), distance unit (N,)): pitch metres and 1, or image foot points and box heights."""
+    if metres:
+        return df.select("pitch_x", "pitch_y").to_numpy().astype(np.float64), np.ones(len(df))
+    return _foot(df), (df["y2"] - df["y1"]).to_numpy()
+
+
+def _line_fit(frames: np.ndarray, pos: np.ndarray, at: int) -> tuple[np.ndarray, np.ndarray]:
+    """Least-squares straight line through (frame, position): (position at frame `at`, velocity per frame)."""
+    if len(frames) < 2 or frames[-1] == frames[0]:
+        return pos.mean(axis=0), np.zeros(2)
+    t = frames - frames.mean()
+    vel = (t[:, None] * (pos - pos.mean(axis=0))).sum(axis=0) / (t ** 2).sum()
+    return pos.mean(axis=0) + vel * (at - frames.mean()), vel
+
+
 def _find_links(tracks: pl.DataFrame, cols: list[str], fps: float, min_gap: int, max_gap: int, base_dist: float,
                 speed_slack: float, height_ratio: float, link_dist: float, colour_window: int,
-                momentum_frames: int | None) -> dict:
+                momentum_frames: int | None, metres: bool = False,
+                veto: tuple[float, float] | None = None) -> dict:
     """Best one-to-one links {ending track: starting track} for gaps in [min_gap, max_gap] frames.
 
     The predicted position uses the end speed for at most `momentum_frames` frames (None = the
-    whole gap): over a long gap a player doesn't keep running in a straight line."""
+    whole gap): over a long gap a player doesn't keep running in a straight line.
+    `veto` = (base metres, metres per second): with image distances, also reject links whose
+    pitch positions (pitch_x/pitch_y) are further apart than this (see VETO_* below)."""
     from soccer_analysis.appearance import bhattacharyya
 
-    ids, ends, starts, end_col, start_col = [], [], [], [], []
+    ids, ends, starts, end_col, start_col, end_m, start_m = [], [], [], [], [], [], []
     for (tid,), g in tracks.sort("track_id", "frame").group_by("track_id", maintain_order=True):
         if cols:
             has = g.filter(pl.col(cols[0]).is_not_null()).select(cols).to_numpy()
             end_col.append(has[-colour_window:].mean(axis=0) if len(has) else None)
             start_col.append(has[:colour_window].mean(axis=0) if len(has) else None)
-        feet = _foot(g)
+        feet, unit = _positions(g, metres)
         frames = g["frame"].to_numpy()
         h = (g["y2"] - g["y1"]).to_numpy()
         tail = slice(max(0, len(g) - VELOCITY_FRAMES), len(g))
-        span = frames[tail][-1] - frames[tail][0]
-        vel = (feet[tail][-1] - feet[tail][0]) / span if span > 0 else np.zeros(2)
+        head = slice(0, VELOCITY_FRAMES)
+        if metres:  # noisy single-frame positions: fit a line over the end / start frames
+            p_end, vel = _line_fit(frames[tail], feet[tail], frames[-1])
+            p_start, _ = _line_fit(frames[head], feet[head], frames[0])
+        else:
+            span = frames[tail][-1] - frames[tail][0]
+            vel = (feet[tail][-1] - feet[tail][0]) / span if span > 0 else np.zeros(2)
+            p_end, p_start = feet[-1], feet[0]
+        if veto is not None and not metres:
+            pm, _ = _positions(g, True)
+            pe, ve = _line_fit(frames[tail], pm[tail], frames[-1])
+            ps, _ = _line_fit(frames[head], pm[head], frames[0])
+            end_m.append((pe, ve))
+            start_m.append(ps)
         ids.append(tid)
-        ends.append((frames[-1], feet[-1], vel, np.median(h[tail])))
-        starts.append((frames[0], feet[0], np.median(h[:VELOCITY_FRAMES])))
+        ends.append((frames[-1], p_end, vel, np.median(h[tail]), np.median(unit[tail])))
+        starts.append((frames[0], p_start, np.median(h[head]), np.median(unit[head])))
 
     n = len(ids)
     cost = np.full((n, n), np.inf)
-    for i, (f_end, p_end, vel, h_end) in enumerate(ends):
-        for j, (f_start, p_start, h_start) in enumerate(starts):
+    for i, (f_end, p_end, vel, h_end, u_end) in enumerate(ends):
+        for j, (f_start, p_start, h_start, u_start) in enumerate(starts):
             gap = f_start - f_end
             if i == j or gap < min_gap or gap > max_gap:
                 continue
             if max(h_end, h_start) / max(min(h_end, h_start), 1e-6) > height_ratio:
                 continue
             predicted = p_end + vel * (gap if momentum_frames is None else min(gap, momentum_frames))
-            dist = np.linalg.norm(p_start - predicted) / ((h_end + h_start) / 2)
+            dist = np.linalg.norm(p_start - predicted) / ((u_end + u_start) / 2)
             if dist > base_dist + speed_slack * gap / fps:
                 continue
+            if end_m:
+                steps = gap if momentum_frames is None else min(gap, momentum_frames)
+                d_m = np.linalg.norm(start_m[j] - (end_m[i][0] + end_m[i][1] * steps))
+                if d_m > veto[0] + veto[1] * gap / fps:
+                    continue
             if cols and end_col[i] is not None and start_col[j] is not None:
                 if float(bhattacharyya(end_col[i], start_col[j])) > link_dist:
                     continue
@@ -196,39 +256,60 @@ def _apply_links(tracks: pl.DataFrame, links: dict) -> pl.DataFrame:
     return tracks.with_columns(pl.col("track_id").replace_strict(new_id))
 
 
-def stitch_tracks(tracks: pl.DataFrame, fps: float, max_gap: int = MAX_GAP, base_dist: float = BASE_DIST,
-                  speed_slack: float = SPEED_SLACK, height_ratio: float = HEIGHT_RATIO,
+def stitch_tracks(tracks: pl.DataFrame, fps: float, max_gap: int = MAX_GAP, base_dist: float | None = None,
+                  speed_slack: float | None = None, height_ratio: float = HEIGHT_RATIO,
                   interpolate_gap: int = INTERPOLATE_GAP, colour_window: int = COLOUR_WINDOW,
                   split_dist: float = SPLIT_DIST, link_dist: float = LINK_DIST,
-                  long_gap: int = LONG_GAP, long_base_dist: float = LONG_BASE_DIST,
-                  long_speed_slack: float = LONG_SPEED_SLACK, long_link_dist: float = LONG_LINK_DIST,
+                  long_gap: int = LONG_GAP, long_base_dist: float | None = None,
+                  long_speed_slack: float | None = None, long_link_dist: float = LONG_LINK_DIST,
                   long_momentum: int = LONG_MOMENTUM, hole_max: int = HOLE_MAX,
-                  hole_base_dist: float = HOLE_BASE_DIST, hole_speed_slack: float = HOLE_SPEED_SLACK,
-                  filled_dup_iou: float = FILLED_DUP_IOU) -> tuple[pl.DataFrame, dict]:
+                  hole_base_dist: float | None = None, hole_speed_slack: float | None = None,
+                  filled_dup_iou: float = FILLED_DUP_IOU, metres: bool = False,
+                  veto_base_m: float = VETO_BASE_M, veto_slack_m: float = VETO_SLACK_M) -> tuple[pl.DataFrame, dict]:
     """Return (tracks with joined IDs, summary). Input columns: frame, track_id, x1, y1, x2, y2, ...
     If the input has colour columns (attach_colour), tracks are first split at colour changes
     and joins are limited to similar colours; the colour columns are dropped from the output.
-    A second pass (if long_gap > max_gap) joins gaps of max_gap+1 .. long_gap frames."""
+    A second pass (if long_gap > max_gap) joins gaps of max_gap+1 .. long_gap frames.
+    `metres`: measure distances in pitch metres (needs pitch_x/pitch_y columns) instead of box
+    heights. Distance limits left at None get the defaults for the chosen unit (BASE_DIST or
+    BASE_DIST_M, ...)."""
+    has_pitch = "pitch_x" in tracks.columns and "pitch_y" in tracks.columns
+    if metres and not has_pitch:
+        raise ValueError("metres=True needs pitch_x/pitch_y columns (a pitch calibration)")
+    veto = (veto_base_m, veto_slack_m) if veto_base_m > 0 and has_pitch and not metres else None
+    if metres and tracks["pitch_x"].null_count():
+        raise ValueError("pitch_x/pitch_y must be set on every track box")
+
+    def pick(value, image_default, metre_default):
+        return value if value is not None else (metre_default if metres else image_default)
+
+    base_dist = pick(base_dist, BASE_DIST, BASE_DIST_M)
+    speed_slack = pick(speed_slack, SPEED_SLACK, SPEED_SLACK_M)
+    long_base_dist = pick(long_base_dist, LONG_BASE_DIST, LONG_BASE_DIST_M)
+    long_speed_slack = pick(long_speed_slack, LONG_SPEED_SLACK, LONG_SPEED_SLACK_M)
+    hole_base_dist = pick(hole_base_dist, HOLE_BASE_DIST, HOLE_BASE_DIST_M)
+    hole_speed_slack = pick(hole_speed_slack, HOLE_SPEED_SLACK, HOLE_SPEED_SLACK_M)
     if len(tracks) == 0:
-        return tracks.drop(_colour_columns(tracks)), {"links": 0}
+        return tracks.drop(_colour_columns(tracks) + (["pitch_x", "pitch_y"] if has_pitch else [])), {"links": 0}
     cols = _colour_columns(tracks)
     n_cuts = 0
     if cols:
         tracks, n_cuts = split_on_colour_change(tracks, colour_window, split_dist)
     n_before = int(tracks["track_id"].n_unique())
     links = _find_links(tracks, cols, fps, 1, max_gap, base_dist, speed_slack, height_ratio, link_dist,
-                        colour_window, momentum_frames=None)
+                        colour_window, momentum_frames=None, metres=metres, veto=veto)
     tracks = _apply_links(tracks, links)
     long_links = {}
     if long_gap > max_gap:
         long_links = _find_links(tracks, cols, fps, max_gap + 1, long_gap, long_base_dist, long_speed_slack,
-                                 height_ratio, long_link_dist, colour_window, momentum_frames=long_momentum)
+                                 height_ratio, long_link_dist, colour_window, momentum_frames=long_momentum,
+                                 metres=metres, veto=veto)
         tracks = _apply_links(tracks, long_links)
     holes = 0
     if hole_max > 0:
         tracks, holes = _merge_holes(tracks, cols, fps, hole_max, hole_base_dist, hole_speed_slack, link_dist,
-                                     colour_window)
-    out = tracks.drop(cols)
+                                     colour_window, metres)
+    out = tracks.drop(cols + (["pitch_x", "pitch_y"] if has_pitch else []))  # track.py re-maps every box
 
     filled = dropped = 0
     if interpolate_gap > 0 and (links or long_links or holes):
@@ -237,7 +318,8 @@ def stitch_tracks(tracks: pl.DataFrame, fps: float, max_gap: int = MAX_GAP, base
             added, dropped = _drop_filled_duplicates(out, added, filled_dup_iou)
         filled = len(added)
         out = pl.concat([out, added]) if len(added) else out
-    summary = {"links": len(links), "long_links": len(long_links), "hole_merges": holes,
+    summary = {"units": "metres" if metres else "box heights",
+               "metre_veto": list(veto) if veto else None, "links": len(links), "long_links": len(long_links), "hole_merges": holes,
                "filled_duplicates_dropped": dropped, "tracks_before": n_before,
                "tracks_after": int(out["track_id"].n_unique()),
                "interpolated_boxes": filled, "max_gap": max_gap, "base_dist": base_dist,
@@ -254,7 +336,8 @@ def stitch_tracks(tracks: pl.DataFrame, fps: float, max_gap: int = MAX_GAP, base
 
 
 def _merge_holes(tracks: pl.DataFrame, cols: list[str], fps: float, max_hole: int, base_dist: float,
-                 speed_slack: float, link_dist: float, colour_window: int) -> tuple[pl.DataFrame, int]:
+                 speed_slack: float, link_dist: float, colour_window: int,
+                 metres: bool = False) -> tuple[pl.DataFrame, int]:
     """Give a short track the ID of a longer track whose gap it fills (see step 8). Greedy, best first."""
     from soccer_analysis.appearance import bhattacharyya
 
@@ -264,8 +347,8 @@ def _merge_holes(tracks: pl.DataFrame, cols: list[str], fps: float, max_hole: in
         if cols:
             has = g.filter(pl.col(cols[0]).is_not_null()).select(cols).to_numpy()
             colour = has.mean(axis=0) if len(has) else None
-        info[tid] = {"frames": g["frame"].to_numpy(), "feet": _foot(g),
-                     "h": (g["y2"] - g["y1"]).to_numpy(), "colour": colour, "g": g}
+        feet, unit = _positions(g, metres)
+        info[tid] = {"frames": g["frame"].to_numpy(), "feet": feet, "h": unit, "colour": colour, "g": g}
     candidates = []
     for b, B in info.items():
         b0, b1 = B["frames"][0], B["frames"][-1]

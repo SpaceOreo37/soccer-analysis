@@ -319,3 +319,76 @@ default stays as it was (`HOLE_MAX = 0`, `FILLED_DUP_IOU = 0`).
 **What would help instead:** keeping IDs right **through occlusions** between nearby players,
 e.g. a re-ID appearance model that can tell individuals (incl. teammates) apart, or using the
 pitch position (homography) so two players' predicted paths are compared in metres.
+
+### 2026-12-02: pitch metres: calibration + tracker gated by real distance (test split scored once)
+
+**Calibration** (`calibration.py`, `configs/calib/soccertrack-v2/<seq>.json` from the dataset's
+65 pitch keypoints + fisheye lens model): image pixel → pitch metres = fisheye undistortion →
+homography → thin-plate spline on the leftover error (passes exactly through all 65 points).
+Check, leaving out one interior keypoint at a time and predicting it:
+
+| Mapping (interior keypoints left out) | 128057 | 132831 | 117092 |
+|---|---|---|---|
+| Homography on the raw image (median over all points) | 6.0 m | 7.2 m | 7.0 m |
+| Spline only | 0.1–11.0 m | 0.1–10.3 m | 0.1–10.7 m |
+| **Fisheye + homography + spline (used)** | **0.1–3.0 m** | **0.4–3.0 m** | **0.1–5.4 m** |
+
+Labelled players mapped this way land on the pitch; their foot points jitter 0.1–0.4 m.
+Detected foot points vs labels: far side median 0.5–0.6 m off (90th pct 1.3–1.6 m), near side
+0.1 m (0.3 m); one pixel of foot height is ~0.45 m of depth on the far side, ~0.08 m on the near
+side. Pairs of labelled players whose image boxes overlap (IoU > 0.3) are a median **2.6 m**
+apart on the pitch (25% within ~1.3 m).
+
+**Tuning (8 non-test clips), tracker (stitching in box heights):**
+
+| Tracker | HOTA | AssA | IDF1 | ID switches | track IDs |
+|---|---|---|---|---|---|
+| Current default (image boxes) | 41.970 | 28.85 | 45.94 | 2,112 | 505 |
+| Track metre boxes, 1 m (+ 0.1 × box height uncertainty) | 32.849 | 18.32 | 30.27 | 4,976 | 1,326 |
+| Metre boxes, 2 m + 0.2 | 38.092 | 23.97 | 38.63 | 3,104 | 791 |
+| Metre boxes, 3 m + 0.3 | 39.348 | 25.45 | 41.25 | 2,800 | 680 |
+| Metre boxes, 4 m + 0.5 | 39.457 | 25.63 | 41.48 | 2,948 | 635 |
+| Gated GIoU: −0.015 per metre (from 0 m) | 42.198 | 29.18 | 45.69 | 2,137 | 516 |
+| Gated, −0.03 / m from 0 m | 41.995 | 28.88 | 45.16 | 2,103 | 514 |
+| Gated, −0.05 / m beyond 1 m | 41.852 | 28.68 | 45.13 | 2,115 | 512 |
+| Gated, −0.1 / m beyond 2 m | 42.234 | 29.21 | 46.26 | 2,128 | 519 |
+| Gated, −0.02 / m beyond 3 m | 41.974 | 28.87 | 45.51 | 2,115 | 507 |
+| **Gated, −0.05 / m beyond 3 m (chosen)** | **42.405** | **29.44** | **46.14** | 2,108 | 511 |
+| Gated, −0.2 / m beyond 3 m | 42.051 | 28.96 | 45.84 | 2,106 | 509 |
+| Gated, −0.05 / m beyond 5 m | 42.116 | 29.05 | 45.94 | 2,102 | 501 |
+| Gated, −1 / m beyond 2 m / 5 m (near-hard gate) | 41.720 / 41.656 | | | | |
+
+Tracking metre boxes loses: the image box's size/shape helps tell neighbours apart, and foot
+points of partly hidden players are metres off on the far side. (The metre-box scale given to
+the Kalman filter, 1–50 px per metre, changed nothing.) The **gated** version keeps image boxes
+and subtracts a penalty from the GIoU for every metre beyond 3 m between the predicted and
+detected foot points. Per clip vs the default: 6 of 8 up (117093 +1.2, 118577 +1.0), 128058
+equal, 132877 −0.2. The results are noisy (41.4–42.4 across settings).
+
+**Tuning, stitching in metres** (gated tracker; default = box heights 42.405):
+
+| Re-joining distances | HOTA | track IDs |
+|---|---|---|
+| Metres: 1.5 m + 3 m/s; long gaps 4 m + 2 m/s | 40.707 | 662 |
+| Metres: 3 m + 5 m/s; long 8 m + 3 m/s | 41.328 | 496 |
+| Metres: 4 m + 6 m/s; long 15 m + 3 m/s (best) | 41.601 | 456 |
+| Metres: 8 m + 8 m/s; long 20 m + 4 m/s | 41.251 | 433 |
+| Box heights + metre veto 3 m + 4 m/s | 41.027 | 575 |
+| Box heights + veto 8 m + 6 m/s | 42.087 | 513 |
+| Box heights + veto 12 m + 8 m/s (≈ no veto) | 42.419 | 512 |
+
+Metres lose here because tracks end/start exactly when a player is partly hidden: foot points in
+the 5 frames at track ends are worse (90th pct 1.4–1.8 m vs 0.8–1.1 m mid-track), so metre limits
+refuse correct links. Stitching stays in box heights (`metres`, `veto_base_m` off by default).
+
+| Test (M7 + M9) | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|---|
+| Long-gap re-joining (previous default) | 39.4 | 60.8 | 25.7 | 73.6 | 43.1 | 492 | 21,142 | 47,859 |
+| **+ pitch calibration, gated tracker** | **39.9** | 60.9 | **26.3** | 73.6 | **44.2** | **485** | 21,100 | 47,865 |
+
+Per clip: M7 HOTA 42.24 → **43.37** (IDF1 44.4 → 47.0, ID switches 274 → 263, 47 track IDs); M9
+36.17 → **35.92** (IDF1 41.8 → 41.2, 218 → 222; 71 IDs). Mixed per clip, +0.5 combined.
+Run: `--calib-dir configs/calib/soccertrack-v2` (run name `...-colour-gated`).
+
+**Radar:** `scripts/render_radar.py` draws the mapped tracks as a top-down pitch video, next to
+the labelled players (M7, first 30 s: `.../rfdetr-medium-tiling-auto-pitch-ocsort-stitch-colour-gated/128057/radar.mp4`).

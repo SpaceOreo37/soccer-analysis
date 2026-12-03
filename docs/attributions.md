@@ -42,6 +42,8 @@ download, what we used it for, and what we changed.
   `_homography.npy`, `_padding_info.csv`, `_camera_intrinsics.npz`; not the videos or the large
   distortion maps). **Pitch outlines** in `configs/pitch/soccertrack-v2/` are derived from the
   annotated pitch keypoints (coordinates only); `configs/pitch/soccertrack-v2-hand/` holds our
-  own hand-marked outlines for two clips.
+  own hand-marked outlines for two clips. **Pitch calibrations** in `configs/calib/soccertrack-v2/`
+  (2026-12-02) copy the keypoint coordinates (image pixel <-> pitch metres) and the fisheye lens
+  parameters (K, D, Knew from `_camera_intrinsics.npz`); we fit our own mapping from them.
 - **Citation:** cite the SoccerTrack v2 paper (arXiv:2508.01802; final citation "to be added"
   by the authors) when publishing results.

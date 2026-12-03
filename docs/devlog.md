@@ -687,3 +687,33 @@ See `docs/pitch-keypoints.md`.
   Next options: a permissively licensed re-ID model (tells individuals apart, incl. teammates),
   or tracking in pitch coordinates (metres) via the homography, so crossing paths are judged in
   real distances.
+
+## 2026-12-02 (evening): Tracking with pitch metres + radar video
+
+- Owner asked to map players onto the real pitch with SoccerTrack's calibration, use real
+  distances in the tracker and re-joining, tune on the 8 clips, score the test clips once, and
+  render a radar video. Mac only.
+- **Calibration (`calibration.py`, new):** SoccerTrack's own homography (pitch → undistorted
+  image) is 1.6–4.7 m off at their keypoints (median), and a homography alone can't follow the
+  stitched panorama, so we fit our own: fisheye undistortion (their lens model) → homography →
+  thin-plate spline on the leftover error.
+  Leave-one-out on interior keypoints: 0.1–3 m (up to 5.4 m on 117092). Configs
+  `configs/calib/soccertrack-v2/<seq>.json` (keypoints + lens; `pitch_from_keypoints.py` writes
+  them). Track boxes now get `pitch_x`/`pitch_y` (metres) when a calibration is given.
+- **Tracking boxes in metres failed:** 32.8 → at best 39.5 vs 42.0 (8 tuning clips). Changing the
+  units (px per metre) did nothing, so it isn't the Kalman tuning; the image box's shape carries
+  information, and far-side foot points are noisy in depth (1 px ≈ 0.45 m).
+- **What worked: "gated" tracker.** Keep image boxes, but subtract 0.05 from the GIoU for every
+  metre beyond 3 m between predicted and detected foot points (custom similarity passed to
+  OC-SORT). Tuning 41.97 → 42.41 (6 of 8 clips up). Default when a calibration is given.
+- **Re-joining in metres lost** (40.7–41.6 vs 42.4), also as a "veto" on top of box heights.
+  Track ends happen during occlusion, where foot points are worst. Kept in box heights.
+- **Test (once): HOTA 39.4 → 39.9**, IDF1 43.1 → 44.2, ID switches 492 → 485. M7 up
+  (42.2 → 43.4), M9 slightly down (36.2 → 35.9).
+- **Radar video (`radar.py`, `scripts/render_radar.py`, new):** top-down pitch, dots coloured
+  and labelled by track ID with 1 s trails, ours next to the labelled players. M7, 30 s,
+  rendered in ~10 s.
+- Without a calibration everything is unchanged (tuning 41.970 reproduced).
+- Next: the gain is small because most swaps are between players really close together
+  (25% of overlapping pairs are within ~1.3 m). A re-ID appearance model is the bigger lever;
+  the calibration is reusable for Phase 2 stats (distance covered, heatmaps).
