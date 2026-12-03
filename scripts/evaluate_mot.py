@@ -62,6 +62,10 @@ def main() -> None:
                         help=f"gated: image boxes + a penalty for matches far apart on the pitch; pitch: track "
                              f"boxes in metres; image: ignore the calibration when tracking "
                              f"(default: {DEFAULT_SPACE} with --calib-dir, else image)")
+    parser.add_argument("--pitch-filter-args", type=json.loads, default=None,
+                        help='pitch filter with a calibration (metres, per track), e.g. '
+                             '\'{"margin_m": 5, "track_margin_m": 1, "track_min_frac": 0.5}\'; '
+                             '\'{"mode": "outline"}\' = the old per-box image filter')
     parser.add_argument("--space-args", type=json.loads, default=None,
                         help='settings for --space, e.g. gated \'{"gate_m": 3, "weight": 0.05}\', '
                              'pitch \'{"box_m": 1.0, "box_frac": 0.1}\'')
@@ -95,7 +99,8 @@ def main() -> None:
     # copy of the detections) so results of different trackers never overwrite each other. The old
     # ByteTrack runs kept the plain base name.
     base_name = f"rfdetr-{args.size}-tiling-{args.tiling}"
-    variant = ("-pitch" if args.pitch_dir else "") + \
+    metre_pitch = bool(args.pitch_dir and args.calib_dir and (args.pitch_filter_args or {}).get("mode") != "outline")
+    variant = (("-pitchm" if metre_pitch else "-pitch") if args.pitch_dir else "") + \
               ("" if args.tracker == "bytetrack" and not args.stitch else f"-{args.tracker}") + \
               ("-stitch" if args.stitch else "") + ("-colour" if args.stitch and args.colour else "")
     space = args.space or (DEFAULT_SPACE if args.calib_dir else "image")
@@ -149,7 +154,7 @@ def main() -> None:
                      tracker=args.tracker, tracker_args=args.tracker_args,
                      stitch=args.stitch, stitch_args=args.stitch_args, colour=args.colour,
                      calib=args.calib_dir / f"{seq}.json" if args.calib_dir else None, space=space,
-                     space_args=args.space_args)
+                     space_args=args.space_args, pitch_filter_args=args.pitch_filter_args)
         track_s = time.perf_counter() - t
 
         n = frames_processed(run_dir)
@@ -198,6 +203,7 @@ def main() -> None:
         "calib_dir": str(args.calib_dir) if args.calib_dir else None,
         "space": space,
         "space_args": args.space_args,
+        "pitch_filter_args": args.pitch_filter_args,
         "tracker": args.tracker,
         "tracker_args": args.tracker_args,
         "stitch": args.stitch,

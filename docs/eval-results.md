@@ -392,3 +392,42 @@ Run: `--calib-dir configs/calib/soccertrack-v2` (run name `...-colour-gated`).
 
 **Radar:** `scripts/render_radar.py` draws the mapped tracks as a top-down pitch video, next to
 the labelled players (M7, first 30 s: `.../rfdetr-medium-tiling-auto-pitch-ocsort-stitch-colour-gated/128057/radar.mp4`).
+
+### 2026-12-02: pitch filter in metres, per track (test split scored once)
+
+Bug seen in the M7 radar: the per-box image filter (foot point ≤ 0.2 × box height outside the
+outline) dropped players stepping off the pitch (throw-ins, corners), so they came back with a
+new ID. On the 8 tuning clips, labelled players are outside the lines in 0.5–1.5% of boxes (up to
+~5 m), and the old filter dropped 0.1–0.7% of labelled boxes. Detections 3–6 m outside the lines
+are 8–9% of all boxes on some clips (benches, staff), so a wider per-box margin alone isn't
+enough. New (needs a calibration): drop boxes > `margin_m` outside before tracking, then drop
+tracks whose share of boxes "on the pitch" (≤ `track_margin_m` from the lines; negative = inside)
+is below `track_min_frac`.
+
+| Tuning clips (8), gated tracker | HOTA | DetA | AssA | MOTA | IDF1 | FP | FN | track IDs |
+|---|---|---|---|---|---|---|---|---|
+| Old per-box filter (outline) | 42.405 | 61.53 | 29.44 | 74.02 | 46.14 | 110,240 | 161,284 | 511 |
+| 5 m per box; tracks ≥ 50% within 1 m outside | 42.171 | 61.20 | 29.27 | 73.36 | 45.75 | 118,951 | 159,551 | 453 |
+| same, 3 m per box | 42.175 | | | | | | | 457 |
+| 5 m; tracks ≥ 50% on/inside the lines (0 m) | 42.912 | 63.35 | 29.29 | 77.28 | 46.76 | 76,965 | 160,270 | 434 |
+| 5 m; ≥ 50% at least 0.5 m inside | 42.879 | | | | | 73,475 | | 432 |
+| 5 m; ≥ 50% at least 1 m inside | 43.080 | 64.01 | 29.22 | 78.45 | 47.03 | 62,361 | 162,542 | 424 |
+| 5 m; ≥ 50% at least 1.5 m / 2 m inside | 42.979 / 42.982 | | | | | | | 423 |
+| 1 m / 2 m / 3 m / 8 m per box; 1 m inside | 43.023 / 42.974 / 42.944 / 43.079 | | | | | | | |
+| 5 m; ≥ 30% / 70% at least 1 m inside | 43.128 / 43.037 | | | | | | | |
+| **5 m; ≥ 50% at least 1 m inside, after stitching (chosen)** | **43.148** | 63.99 | 29.32 | **78.39** | **47.07** | **63,653** | 161,861 | **419** |
+| same after stitching, ≥ 40% / 30% / 20% | 43.148 / 43.089 / 43.089 | | | | | | | |
+
+Requiring tracks to be mostly *inside* the lines removes assistant referees (they walk along the
+touchline) and staff; false boxes −42%. Per clip vs the old filter: 7 of 8 up (118576 +1.5,
+117093 +1.4), 118578 −0.2.
+
+| Test (M7 + M9) | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|---|
+| Gated tracker, old pitch filter | 39.9 | 60.9 | 26.3 | 73.6 | 44.2 | 485 | 21,100 | 47,865 |
+| **+ pitch filter in metres, per track** | **40.3** | **62.1** | 26.2 | **75.8** | **45.0** | 484 | **16,158** | **46,987** |
+
+Per clip: M7 43.37 → **43.90** (track IDs 47 → 38), M9 35.92 → **36.13** (71 → 56). Labelled
+players outside the lines that are tracked: M7 33% → 60%, M9 14% → 45%. Radar (M7, first 30 s):
+IDs 26 → 24 (22 players + the unlabelled referee + 1). Run name
+`rfdetr-medium-tiling-auto-pitchm-ocsort-stitch-colour-gated`.

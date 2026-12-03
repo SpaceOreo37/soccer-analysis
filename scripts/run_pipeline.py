@@ -61,6 +61,10 @@ def main() -> None:
                         help=f"gated: image boxes + a penalty for matches far apart on the pitch; pitch: track "
                              f"boxes in metres; image: ignore the calibration when tracking "
                              f"(default: {DEFAULT_SPACE} with --calib, else image)")
+    parser.add_argument("--pitch-filter-args", type=json.loads, default=None,
+                        help='pitch filter with a calibration (metres, per track), e.g. '
+                             '\'{"margin_m": 5, "track_margin_m": 1, "track_min_frac": 0.5}\'; '
+                             '\'{"mode": "outline"}\' = the old per-box image filter')
     parser.add_argument("--tiling", choices=["auto", "on", "off"], default="auto",
                         help="auto: tile very wide frames (>= 2:1, e.g. panoramas), not 16:9 video")
     args = parser.parse_args()
@@ -87,7 +91,8 @@ def main() -> None:
     if "track" in stages:
         t = time.perf_counter()
         run_tracking(run_dir, pitch=args.pitch, tracker=args.tracker, tracker_args=args.tracker_args,
-                     stitch=args.stitch, colour=args.colour, calib=args.calib, space=args.space)
+                     stitch=args.stitch, colour=args.colour, calib=args.calib, space=args.space,
+                     pitch_filter_args=args.pitch_filter_args)
         print(f"track:  {time.perf_counter() - t:.1f} s")
     if "render" in stages:
         t = time.perf_counter()

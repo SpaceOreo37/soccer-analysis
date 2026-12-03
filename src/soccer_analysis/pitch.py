@@ -18,6 +18,18 @@ How:
 Limits: people standing *on* the pitch who aren't players (referees) are kept; people right on
 the touchline (assistant referees, a coach at the line) may be kept too.
 
+**With a pitch calibration** (calibration.py; default then, decided 2026-12-02) the filter works
+in metres and decides per track instead of per box, because the per-box version dropped players
+stepping off the pitch (throw-ins, corners, chasing the ball): their track broke and they came
+back with a new ID. Two steps:
+1. Before tracking, drop boxes whose foot point is more than `MARGIN_M` (5 m) outside the lines.
+   Labelled players go up to ~5 m out; benches and staff are often 3-6 m out, so step 2 is needed.
+2. After stitching, drop whole tracks that are mostly off the pitch: keep a track if at least
+   `TRACK_MIN_FRAC` (half) of its boxes are at least 1 m *inside* the lines
+   (`TRACK_MARGIN_M` = -1). Assistant referees walk along the touchline and are removed; a
+   player who steps out for a throw-in keeps their track and ID.
+SoccerTrack v2: tuning HOTA 42.41 -> 43.15, false boxes -42%; test 39.9 -> 40.3.
+
 JSON format:
     {"image_size": [width, height], "polygon": [[x, y], ...], "source": "...", "created": "..."}
 
@@ -33,6 +45,39 @@ import numpy as np
 
 MARGIN_FRAC = 0.2     # allowed distance outside the outline, as a fraction of the box height
 MIN_MARGIN_PX = 4.0
+
+# With a pitch calibration (calibration.py), the filter works in metres and per track instead:
+MARGIN_M = 5.0        # 1) per box, before tracking: drop foot points more than this far outside the lines
+TRACK_MARGIN_M = -1.0  # 2) per track: a box counts as "on the pitch" up to this far outside the lines
+                      #    (negative: at least this far inside) ...
+TRACK_MIN_FRAC = 0.5  # ... and a track is kept if at least this share of its boxes is on the pitch
+TRACK_STAGE = "after"  # apply 2) to the tracker's tracks "before" or "after" stitching
+
+
+def outside_lines_m(xy: np.ndarray, length: float = 105.0, width: float = 68.0) -> np.ndarray:
+    """Signed distance (metres) of pitch positions (N, 2) to the outer lines: positive outside,
+    negative inside (minus the distance to the nearest line)."""
+    xy = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
+    dx = np.maximum(-xy[:, 0], xy[:, 0] - length)   # > 0 beyond a goal line
+    dy = np.maximum(-xy[:, 1], xy[:, 1] - width)    # > 0 beyond a touchline
+    outside = np.hypot(np.maximum(dx, 0), np.maximum(dy, 0))
+    return np.where((dx > 0) | (dy > 0), outside, np.maximum(dx, dy))
+
+
+def drop_off_pitch_tracks(tracks, margin_m: float = TRACK_MARGIN_M, min_frac: float = TRACK_MIN_FRAC,
+                          length: float = 105.0, width: float = 68.0):
+    """Keep tracks (polars, with pitch_x/pitch_y) whose share of boxes within `margin_m` of the
+    pitch is at least `min_frac`. Returns (tracks, tracks removed, boxes removed)."""
+    import polars as pl
+
+    if len(tracks) == 0:
+        return tracks, 0, 0
+    on = outside_lines_m(tracks.select("pitch_x", "pitch_y").to_numpy(), length, width) <= margin_m
+    share = tracks.select("track_id").with_columns(pl.Series("_on", on)).group_by("track_id").agg(
+        pl.col("_on").mean().alias("share"))
+    bad = share.filter(pl.col("share") < min_frac)["track_id"]
+    kept = tracks.filter(~pl.col("track_id").is_in(bad.implode()))
+    return kept, len(bad), len(tracks) - len(kept)
 
 
 def load_pitch(path: Path) -> dict:

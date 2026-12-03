@@ -717,3 +717,45 @@ See `docs/pitch-keypoints.md`.
 - Next: the gain is small because most swaps are between players really close together
   (25% of overlapping pairs are within ~1.3 m). A re-ID appearance model is the bigger lever;
   the calibration is reusable for Phase 2 stats (distance covered, heatmaps).
+
+## 2026-12-02 (night): Research: where to fine-tune RF-DETR (no installs)
+
+- **AMD docs (ROCm 7.2.1, read today):** the RX 7900 XTX is listed for **WSL2** (Ubuntu 22.04/24.04,
+  driver "Adrenalin 26.1.1 for WSL2", PyTorch 2.9.1 "official production support") and for
+  **native Linux** (Ubuntu 22.04.5/24.04.4, same PyTorch). Neither page says "training" or
+  "inference only"; the Windows page says "the entire ROCm stack is not yet supported on
+  Windows". AMD's limitations page is gone (404). Community reports on WSL2 are mixed.
+- **RF-DETR 1.12.1 training** uses PyTorch Lightning and a pure-PyTorch deformable-attention
+  fallback (no CUDA-only kernel required), so ROCm should work in principle; untested. The
+  `rfdetr[train]` extra adds ~12 packages (e.g. hotcoco, vernier, ultrafast-pycocotools,
+  torch-hungarian) whose licenses must be checked before installing.
+- **Cloud (aggregator prices, Dec 2026):** RTX 4090 ~$0.34–0.74/h (RunPod community/secure,
+  Vast.ai ~$0.27–0.37), A100 ~$0.44–1.39/h. Rough job size: 6 training clips at 1 frame/s ×
+  5 tiles ≈ 7k images, 20 epochs ≈ several GPU-hours → roughly $5–15 per run.
+- **SoccerTrack v2 terms:** CC BY 4.0 (dataset card + GitHub LICENSE-DATA: "Both permit
+  commercial use"); training and releasing weights allowed with credit, license link, a note of
+  changes, and the paper citation (arXiv:2508.01802). The Challenge 2025 page has participation
+  rules only, no data restrictions. Unread anonymously: the HF gate text (recorded 2026-11-30 as
+  "auto", no extra terms) and `mot/README.md` (401).
+- Recommendation: time-boxed WSL2 smoke test first, cloud RTX 4090 as the fallback, no dual boot
+  for now.
+
+## 2026-12-02 (late night): Pitch filter in metres, per track
+
+- Owner spotted in the M7 radar that players stepping off the pitch (throw-ins, corners) came
+  back with a new ID. Cause: the per-box image filter dropped their boxes, breaking the track.
+  Labelled players are outside the lines in 0.5–1.5% of boxes (up to ~5 m); the old filter dropped
+  0.1–0.7% of labelled boxes.
+- **New filter (pitch.py, track.py; default with a calibration):** drop boxes > 5 m outside the
+  lines before tracking; after stitching, drop tracks with < 50% of boxes at least 1 m *inside*
+  the lines. First try (tracks "mostly within 1 m outside") was slightly worse (42.17 vs 42.41):
+  assistant referees on the touchline got through (+8.7k false boxes). Requiring "inside by 1 m"
+  fixed it: 43.08, and 43.15 with the track check after stitching.
+- `outside_lines_m` is now a signed distance (negative inside). `--pitch-filter-args` in
+  evaluate_mot / run_pipeline; `{"mode": "outline"}` reproduces the old result (42.405).
+  evaluate_mot names the run `-pitchm`.
+- **Test (once): HOTA 39.9 → 40.3**, MOTA 73.6 → 75.8, IDF1 44.2 → 45.0, false boxes 21.1k → 16.2k;
+  track IDs M7 47 → 38, M9 71 → 56. Labelled players outside the lines that we track: M7 33% →
+  60%, M9 14% → 45%. Both test clips improved.
+- Re-rendered the M7 radar (`...-pitchm-.../128057/radar.mp4`): 23 on screen (22 + referee).
+  Mac only; gladiator not touched.

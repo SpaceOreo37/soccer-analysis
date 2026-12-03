@@ -231,6 +231,12 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   (bottom-centre) is outside the hand-marked outline by more than 0.2 × box height are dropped
   (`pitch.py`). Outlines follow the **outer white lines**, not the grass: grass often extends
   past the lines (benches, logos, practice areas). Veo follow-cam needs per-frame outlines (Phase 3).
+  **With a calibration (`--calib-dir` / `--calib`, default since 2026-12-02)** the filter works in
+  metres and per track (run name `-pitchm`): boxes > 5 m outside the lines are dropped before
+  tracking; after stitching, tracks with < 50% of boxes at least 1 m inside the lines are dropped
+  (`MARGIN_M`, `TRACK_MARGIN_M`, `TRACK_MIN_FRAC`, `TRACK_STAGE` in pitch.py; `--pitch-filter-args`,
+  `{"mode": "outline"}` = old filter). Fixes players getting a new ID after a throw-in/corner, and
+  removes assistant referees. Test HOTA 39.9 → 40.3.
 - Only persons are tracked. **Ball: at most one per frame**, the most confident box at or above
   the ball threshold (`ball.py`, `best_ball_per_frame`), used by rendering and stats. The raw
   `detections.parquet` keeps every candidate. Later: pick the ball using where it was in
@@ -332,7 +338,8 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   **+ OC-SORT + stitching: test HOTA 36.3** (IDF1 37.4, ID switches −60%). ID keeping (AssA ~22)
   is still the weakest part. **+ shirt colours: test 37.8; + long-gap re-joining: test HOTA 39.4**
   (AssA 25.7, IDF1 43.1). **+ pitch calibration, gated tracker: test HOTA 39.9** (AssA 26.3,
-  IDF1 44.2; needs `--calib-dir configs/calib/soccertrack-v2`). Remaining ID errors are mostly
+  IDF1 44.2; needs `--calib-dir configs/calib/soccertrack-v2`). **+ pitch filter in metres, per
+  track: test HOTA 40.3** (MOTA 75.8, IDF1 45.0, false boxes −23%; current best). Remaining ID errors are mostly
   swaps between players really close together (often teammates): occlusion, not one player with
   two tracks.
   See `docs/eval-results.md`.

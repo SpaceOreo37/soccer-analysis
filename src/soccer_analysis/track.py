@@ -26,9 +26,11 @@ referee) run NMS per class, so one person can come out as two boxes once we rela
 "person"; the tracker would then flip that person between two IDs. RF-DETR (a set-prediction
 model) doesn't produce such duplicates, so for it this is a no-op.
 
-Optional pitch filter (`pitch=`, see pitch.py): person boxes whose foot point is outside the
-pitch outline (+ a small margin) are removed before tracking, so benches, coaches and
-spectators never become tracks.
+Optional pitch filter (`pitch=`, see pitch.py): without a calibration, person boxes whose foot
+point is outside the pitch outline (+ a small margin) are removed before tracking, so benches,
+coaches and spectators never become tracks. With a calibration (default then), it works in
+metres and per track: a 5 m margin per box before tracking, then tracks that are mostly not
+inside the lines are dropped after stitching (`pitch_filter_args`, see pitch.py).
 
 Optional **pitch calibration** (`calib=`, see calibration.py; fixed cameras): every track box
 gets its position on the pitch in metres (`pitch_x`, `pitch_y` in tracks.parquet; used by the
@@ -137,11 +139,14 @@ def run_tracking(
     calib: Path | None = None,
     space: str | None = None,
     space_args: dict | None = None,
+    pitch_filter_args: dict | None = None,
 ) -> Path:
     """`tracker`: a key of TRACKERS. `tracker_args`: extra constructor arguments that override
     the defaults below (e.g. {"lost_track_buffer": 125}). `calib`: pitch calibration JSON
     (calibration.py). `space`: "pitch" (default with a calibration) or "image" (track image
-    boxes, the default without one). `space_args`: {"box_m": .., "box_frac": ..} for "pitch"."""
+    boxes, the default without one). `space_args`: {"box_m": .., "box_frac": ..} for "pitch".
+    `pitch_filter_args` (pitch filter with a calibration): {"margin_m", "track_margin_m",
+    "track_min_frac", "track_stage"}, or {"mode": "outline"} for the old per-box image filter."""
     import inspect
 
     import supervision as sv
@@ -195,19 +200,43 @@ def run_tracking(
     per_frame = boxes_by_frame(persons, n_frames)
 
     pitch_info = None
+    from soccer_analysis import pitch as pitchmod
+    pf = {"mode": "metres" if pmap is not None else "outline", "margin_m": pitchmod.MARGIN_M,
+          "track_margin_m": pitchmod.TRACK_MARGIN_M, "track_min_frac": pitchmod.TRACK_MIN_FRAC,
+          "track_stage": pitchmod.TRACK_STAGE, **(pitch_filter_args or {})}
+    if pf["mode"] not in ("metres", "outline"):
+        raise ValueError(f"pitch filter mode must be 'metres' or 'outline', not {pf['mode']!r}")
+    if pf["mode"] == "metres" and pmap is None:
+        raise ValueError("the metre pitch filter needs a pitch calibration (calib=)")
+    if pf["track_stage"] not in ("before", "after"):
+        raise ValueError(f"track_stage must be 'before' or 'after', not {pf['track_stage']!r}")
+    metre_filter = pitch is not None and pf["mode"] == "metres"
     if pitch is not None:
-        from soccer_analysis.pitch import MARGIN_FRAC, MIN_MARGIN_PX, check_size, load_pitch, on_pitch
-        outline = load_pitch(pitch)
-        check_size(outline, detect["video"]["width"], detect["video"]["height"], pitch)
+        outline = pitchmod.load_pitch(pitch)
+        pitchmod.check_size(outline, detect["video"]["width"], detect["video"]["height"], pitch)
         removed = 0
         filtered = []
         for xyxy, conf, extra in per_frame:
-            keep = on_pitch(xyxy, outline["polygon"])
+            if metre_filter:  # wide margin in metres: players stepping out for a throw-in stay tracked
+                keep = pitchmod.outside_lines_m(pmap.feet_to_pitch(xyxy), *pmap.pitch_size) <= pf["margin_m"]
+            else:
+                keep = pitchmod.on_pitch(xyxy, outline["polygon"])
             removed += int((~keep).sum())
             filtered.append((xyxy[keep], conf[keep], None if extra is None else extra[keep]))
         per_frame = filtered
-        pitch_info = {"file": str(pitch), "margin_frac": MARGIN_FRAC, "min_margin_px": MIN_MARGIN_PX,
-                      "boxes_removed": removed, "boxes_in": len(persons)}
+        if metre_filter:
+            pitch_info = {"file": str(pitch), **pf, "boxes_removed": removed, "boxes_in": len(persons)}
+        else:
+            pitch_info = {"file": str(pitch), "mode": "outline", "margin_frac": pitchmod.MARGIN_FRAC,
+                          "min_margin_px": pitchmod.MIN_MARGIN_PX, "boxes_removed": removed,
+                          "boxes_in": len(persons)}
+
+    def track_filter(t: pl.DataFrame) -> pl.DataFrame:
+        """Per-track pitch decision: drop tracks that are mostly off the pitch."""
+        t, n_tracks, n_boxes = pitchmod.drop_off_pitch_tracks(t, pf["track_margin_m"], pf["track_min_frac"],
+                                                              *pmap.pitch_size)
+        pitch_info.update({"tracks_removed": n_tracks, "track_boxes_removed": n_boxes})
+        return t
 
     rows: list[pl.DataFrame] = []
     t0 = time.perf_counter()
@@ -241,6 +270,8 @@ def run_tracking(
     tracks = pl.concat(rows) if rows else pl.DataFrame(schema=TRACKS_SCHEMA)
     if pmap is not None:
         tracks = add_pitch_positions(tracks, pmap)
+    if metre_filter and pf["track_stage"] == "before":
+        tracks = track_filter(tracks)
     stitch_info = None
     if stitch:  # offline: re-join broken tracks (see stitch.py)
         from soccer_analysis.stitch import attach_colour, stitch_tracks
@@ -256,6 +287,8 @@ def run_tracking(
         tracks = tracks.cast(TRACKS_SCHEMA)
         if pmap is not None:  # stitching drops pitch_x/y; re-map every box, including gap-filled ones
             tracks = add_pitch_positions(tracks, pmap)
+    if metre_filter and pf["track_stage"] == "after":
+        tracks = track_filter(tracks)
     tracks.write_parquet(run_dir / "tracks.parquet")
     write_json(run_dir / "track.json", {
         "stage": "track",
