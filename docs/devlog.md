@@ -828,3 +828,22 @@ The owner was at the PC, and I worked in checkpoints.
   on CC BY data, so `docs/attributions.md` ships with them.
 - I also refreshed gladiator's Windows environment for the new lock (typer 0.29.2 → 0.25.1,
   pulled in by the train extra's version limits).
+
+## 2026-12-03 (evening): Project moved to ~/Coding-Projects
+
+- The owner moved the repo from `~/Downloads/Coding-Projects/` to `~/Coding-Projects/`.
+- **What broke:** both Mac venvs. uv venvs store absolute paths: the activate scripts, and the
+  editable-install `.pth` that makes `soccer_analysis` importable from `src/`.
+- **Rebuilt from the lock files:**
+  - `.venv`: `uv sync`.
+  - `third_party/baseline-venv`: `UV_PROJECT_ENVIRONMENT="$PWD/third_party/baseline-venv"
+    uv sync --project baseline --locked`.
+- **Smoke tests passed:**
+  - Our pipeline: 20 frames, all stages, MPS.
+  - The YOLO baseline: 10 frames.
+- **No tracked file had an old path**, including scripts and CLAUDE.md. Scripts find the repo
+  from their own location (`REPO_ROOT`). Old run folders under `outputs/` still mention the old
+  path in their JSON manifests, but only as a record; no code reads those paths back.
+- **gladiator:** `remote_job.py` list / status / fetch / start all work from the new location,
+  and a test job (`check_gpu.py`) passed on the RX 7900 XTX. No training job was running; the
+  WSL distro and the trained weights were not touched.
