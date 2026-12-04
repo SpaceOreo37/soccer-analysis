@@ -759,3 +759,72 @@ See `docs/pitch-keypoints.md`.
   60%, M9 14% → 45%. Both test clips improved.
 - Re-rendered the M7 radar (`...-pitchm-.../128057/radar.mp4`): 23 on screen (22 + referee).
   Mac only; gladiator not touched.
+
+## 2026-12-03: Fine-tuned RF-DETR on SoccerTrack (WSL2 on gladiator): test HOTA 40.3 → 45.7
+
+The owner was at the PC, and I worked in checkpoints.
+
+**1. WSL2 + ROCm.**
+- The existing "Ubuntu" distro is WSL1 (no GPU), so I left it alone and added a new Ubuntu
+  24.04 WSL2 distro, `rocm`, at `D:\wsl\rocm`.
+- The Windows driver is unchanged (Adrenalin 26.11.2; AMD lists 26.1.1 / 26.2.2) and works.
+- Pieces, all in `scripts/setup_wsl_rocm.sh` (one command, re-runnable):
+  - AMD's WSL bridge, `librocdxg` 1.2.2, checksum-pinned.
+  - The ROCm 7.2.1 runtime libraries from AMD's apt repo.
+  - AMD's Linux torch 2.9.1 / torchvision 0.24.0 / triton 3.5.1 wheels, plus everything else
+    from `uv.lock`.
+- Gotchas:
+  - AMD's "lw" torch wheels need the system ROCm libraries.
+  - The bridge package creates a real `/opt/rocm` folder, so ROCm's usual `/opt/rocm` link
+    can't be made. Fix: point the loader at `/opt/rocm-7.2.1/lib` and set `ROCM_PATH`.
+  - `HSA_ENABLE_DXG_DETECTION=1` is needed (ROCm < 7.13).
+  - On Linux, `uv.lock` would pull PyPI's CUDA torch and NVIDIA packages, so they're
+    excluded by name.
+  - My first filter (`^torch`) also dropped torchmetrics. It now matches exact names.
+- Result: torch sees the RX 7900 XTX (23.9 GiB), and a matmul works.
+
+**2. Licenses.**
+- The owner allowed `librocdxg`: MIT except one AMD-proprietary binary, treated like the
+  GPU driver. It's machine-side only.
+- ROCm packages: MIT / BSD / NCSA / Apache. SuiteSparse (LGPL parts) is kept out with
+  `--no-install-recommends`; hipSOLVER doesn't link it. `pciutils` (GPL) is a command-line
+  tool, like git.
+- The `rfdetr[train]` extra adds 31 packages, all permissive. It's now an optional extra:
+  `uv sync --extra train`.
+- Full list in `docs/licensing.md`.
+
+**3. Tiny test.**
+- Setup: 3 epochs, 300 tiles. Loss 8.5 → 6.6; validation mAP 0.32 → 0.49. No crashes.
+- Speed: about 4.1 batches/s at batch 8 (33 tiles/s), using 7.9 GB of GPU memory.
+- The first epoch includes about 40 s of kernel compiling.
+- Tiled detection in WSL: 7.5 fps, the same as on Windows.
+
+**4–5. The real run (owner OK'd the plan: 30 epochs; keep the pretrained model for the ball later).**
+- New scripts:
+  - `prepare_detection_data.py`: same tiles as inference, refuses the test clips.
+  - `train_detector.py` and `train_soccertrack.sh`: resumable.
+  - `remote_job.py start --wsl` and `wsl_job.sh`: background jobs in WSL via WMI, so they
+    survive disconnects.
+  - `--weights` / `--weights-tag` (detection with a fine-tuned checkpoint),
+    `--person-threshold`, `--colour-min-conf`.
+- Data prep: 6,715 train tiles and 1,200 validation tiles in 155 s (4.4 GB, in WSL's disk).
+- Training: 105 min.
+  - Validation mAP50 was already 0.98 after epoch 0.
+  - mAP50-95 rose 0.70 → 0.745: tighter boxes, which is what we needed.
+  - The best checkpoint was the last epoch, still creeping up, so more epochs might help a
+    little.
+- Threshold re-chosen on the validation clips: pretrained 50.0 → fine-tuned 58.8 at 0.5 →
+  **62.7 at 0.7** (chosen).
+- **Test (once): HOTA 40.3 → 45.7**, MOTA 75.8 → 85.9, IDF1 45.0 → 51.6. False boxes
+  16.2k → 8.2k, misses 47.0k → 28.3k, ID switches 484 → 398.
+  - M7: 43.9 → 47.9. M9: 36.1 → 43.3.
+  - Tables in `docs/eval-results.md`.
+
+**Notes**
+- The fine-tuned model detects players only (no ball, no referees). Agreed: use the
+  pretrained model for the ball later.
+- Weights: in WSL (`/root/soccer-analysis/outputs/train/rfdetr-medium-st2/`), with a copy at
+  `D:\dev\soccer-analysis\outputs\train\rfdetr-medium-st2\`. Never committed. They're trained
+  on CC BY data, so `docs/attributions.md` ships with them.
+- I also refreshed gladiator's Windows environment for the new lock (typer 0.29.2 → 0.25.1,
+  pulled in by the train extra's version limits).

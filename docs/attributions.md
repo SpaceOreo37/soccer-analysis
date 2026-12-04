@@ -12,7 +12,7 @@ download, what we used it for, and what we changed.
 
 ## Datasets
 
-### SoccerTrack v2 (status: in use for evaluation since 2026-11-30)
+### SoccerTrack v2 (status: evaluation since 2026-11-30; **training since 2026-12-03**)
 
 - **Name / version:** SoccerTrack v2, release **v1.2** (Hugging Face dataset card).
 - **Creators:** Atom Scott et al., *SoccerTrack v2: A Full-Pitch Panoramic Video Dataset
@@ -33,8 +33,12 @@ download, what we used it for, and what we changed.
   bounding-box ground truth (`frame,id,x,y,w,h,-1,-1,-1,-1`, 22 players incl. goalkeepers per
   frame, no ball, no referees). `mot/README.md` says the ground truth comes from the
   SoccerTrack Challenge 2025 organisers (MMSports 2025).
-- **Use:** evaluation of our detector + tracker (Phase 1 "before training" baseline). Possible
-  later use: training (allowed under CC BY 4.0 with this attribution).
+- **Use:** evaluation of our detector + tracker (Phase 1 "before training" baseline), and since
+  2026-12-03 **training**: RF-DETR Medium was fine-tuned on tiles cut from the 6 training clips
+  (117092, 118575, 118576, 118577, 118578, 128058), with the 2 validation clips (117093, 132877)
+  used to pick the checkpoint. The test clips (128057, 132831) were never trained on.
+  **Any weights trained on this data must ship with this file** (CC BY 4.0 attribution) and
+  cite the paper (arXiv:2508.01802). The weights are not committed or published yet.
 - **Changes we make:** for scoring, copies of the ground-truth files are cut to the frames we
   processed, and the empty class/confidence columns (`-1`) are set to 1 so that every labelled
   box is scored. The original files are not modified or redistributed.

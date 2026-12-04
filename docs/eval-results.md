@@ -431,3 +431,50 @@ Per clip: M7 43.37 → **43.90** (track IDs 47 → 38), M9 35.92 → **36.13** (
 players outside the lines that are tracked: M7 33% → 60%, M9 14% → 45%. Radar (M7, first 30 s):
 IDs 26 → 24 (22 players + the unlabelled referee + 1). Run name
 `rfdetr-medium-tiling-auto-pitchm-ocsort-stitch-colour-gated`.
+
+### 2026-12-03: fine-tuned RF-DETR Medium on SoccerTrack (test split scored once)
+
+First trained model. RF-DETR Medium, starting from the COCO weights, fine-tuned for 30 epochs on
+the **6 official training clips**. Settings:
+- Every 25th frame, cut into the same 1080 px tiles that detection uses: 6,715 tiles.
+- One class, "player" (goalkeepers included). Referees and the ball aren't labelled, so they
+  count as background.
+- 576 px input, batch 8 × 2.
+- Trained on gladiator in WSL2 (ROCm 7.2.1): 105 min, 8.1 GB of GPU memory.
+
+The best checkpoint was picked by validation mAP on M2 + M10 (1,200 tiles): epoch 29,
+mAP50-95 0.745, mAP50 0.984. Everything else is the current best setup: tiling, pitch filter
+in metres per track, OC-SORT + stitching + colours + long gaps, gated tracker. Run folder
+`outputs/train/rfdetr-medium-st2` (weights stay on gladiator, never committed).
+
+The fine-tuned model's confidence scores are on a different scale, so the person threshold
+for tracking (`--person-threshold`) was re-chosen on the **validation clips** (M2 + M10):
+
+| Validation (M2 + M10) | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|---|
+| Pretrained COCO model, 0.5 (current best) | 50.04 | 69.85 | 36.03 | 84.27 | 55.35 | 365 | 14,395 | 26,533 |
+| Fine-tuned, 0.3 | 56.15 | 79.50 | 39.78 | 94.31 | 62.54 | 434 | 11,404 | 3,104 |
+| Fine-tuned, 0.4 | 56.19 | 79.72 | 39.69 | 94.13 | 62.30 | 430 | 11,709 | 3,263 |
+| Fine-tuned, 0.5 | 58.78 | 80.70 | 42.89 | 95.63 | 65.20 | 375 | 7,414 | 3,696 |
+| Fine-tuned, 0.6 | 60.45 | 81.27 | 45.09 | 96.09 | 67.01 | 314 | 5,800 | 4,145 |
+| **Fine-tuned, 0.7 (chosen)** | **62.65** | 81.11 | **48.51** | 96.01 | **70.73** | **248** | 4,260 | 5,973 |
+| Fine-tuned, 0.8 | 57.30 | 79.58 | 41.36 | 92.99 | 62.42 | 261 | 2,817 | 15,327 |
+
+Per clip, 0.6 was best on M2 (54.0 vs 52.9) and 0.7 on M10 (71.1 vs 66.3). The combined score
+decides.
+
+| Test (M7 + M9) | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|---|
+| Pretrained COCO model (previous best) | 40.3 | 62.1 | 26.2 | 75.8 | 45.0 | 484 | 16,158 | 46,987 |
+| **Fine-tuned on SoccerTrack, threshold 0.7** | **45.7** | **70.1** | **30.0** | **85.9** | **51.6** | **398** | **8,228** | **28,346** |
+
+Per clip:
+- **M7:** HOTA 43.90 → **47.88**. Track IDs 38 → 42; mostly tracked players 22 → 21.
+- **M9:** HOTA 36.13 → **43.32**. Track IDs 56 → 64; mostly tracked players 11 → 15.
+
+Both clips gain mostly in detection (DetA +6 / +11): boxes are tighter, false boxes halve and
+misses drop 40%. ID keeping (AssA 26 → 30) is still the weakest part. There are slightly more
+track IDs, because more players are now found in the hard far-side areas of M9.
+
+Run name `rfdetr-medium-st2-tiling-auto-pitchm-ocsort-stitch-colour-gated-thr0.7`. The
+fine-tuned model detects players only: no ball, no referees.

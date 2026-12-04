@@ -15,8 +15,9 @@ machine → Next.js frontend on Vercel.
 Repo: https://github.com/SpaceOreo37/soccer-analysis (branch `main`).
 
 **Current phase: Phase 1 (in progress).** Our own RF-DETR + ByteTrack pipeline exists in
-`src/` and has been compared to the YOLO baseline (2026-11-30). See the roadmap below and
-`docs/devlog.md` for history.
+`src/` and has been compared to the YOLO baseline (2026-11-30). The first fine-tuned detector
+(RF-DETR Medium on SoccerTrack, trained in WSL2 on gladiator) exists since 2026-12-03. See the
+roadmap below and `docs/devlog.md` for history.
 
 ## How to work with the owner
 - The owner is a high school student who wants to **learn**, not just get results. Briefly
@@ -38,6 +39,7 @@ Repo: https://github.com/SpaceOreo37/soccer-analysis (branch `main`).
 |---|---|---|---|
 | MacBook Air M2, 24 GB, **fanless** | Development | `mps` | Only process **short clips** (≤30 s). It slows down when it gets hot (thermal throttling). |
 | Windows PC **"gladiator"**, AMD RX 7900 XTX, 31 GB RAM | Remote GPU worker (full matches), controlled from the Mac over SSH | `cuda` (AMD's ROCm build of PyTorch uses the `cuda` API; device 0 = RX 7900 XTX) | Set up 2026-11-30. See "Remote GPU worker" below. |
+| gladiator, **WSL2 distro `rocm`** (Ubuntu 24.04) | **Training** (ROCm on Windows has no training support) | `cuda` | Set up 2026-12-03. See "Training in WSL2" below. |
 
 Python is pinned to **3.12** (`.python-version`, `requires-python`) on both machines so they match.
 
@@ -98,7 +100,11 @@ scripts/               runnable entry points
   run_pipeline.py      OUR pipeline on a video, stage by stage (main env)
   compare_runs.py      metrics table + side-by-side video from saved run folders (main env)
   evaluate_mot.py      score the pipeline on MOT-labelled clips (SoccerTrack v2), on gladiator
-  remote_job.py        background jobs on gladiator: start / status / fetch / list (survive disconnects)
+  remote_job.py        background jobs on gladiator: start / status / fetch / list (survive disconnects);
+                       `start NAME --wsl -- <script>.py|.sh` runs it in the WSL training distro (wsl_job.sh)
+  prepare_detection_data.py  SoccerTrack clips + GT -> COCO tiles for training (refuses the test clips)
+  train_detector.py    fine-tune RF-DETR (resumable); train_soccertrack.sh = prep + train, re-runnable
+  setup_wsl_rocm.sh    (in WSL on gladiator) ROCm 7.2.1 + librocdxg + .venv with AMD's Linux torch + train extra
   pitch_from_keypoints.py  SoccerTrack raw/<seq>_keypoints.json (+ lens) -> configs/pitch/ and configs/calib/
   render_radar.py      radar (top-down pitch) video from a run's tracks in metres, optionally next to the GT
   extract_appearance.py    appearance stage for cached eval folders (several clips in parallel; gladiator)
@@ -339,13 +345,50 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   is still the weakest part. **+ shirt colours: test 37.8; + long-gap re-joining: test HOTA 39.4**
   (AssA 25.7, IDF1 43.1). **+ pitch calibration, gated tracker: test HOTA 39.9** (AssA 26.3,
   IDF1 44.2; needs `--calib-dir configs/calib/soccertrack-v2`). **+ pitch filter in metres, per
-  track: test HOTA 40.3** (MOTA 75.8, IDF1 45.0, false boxes −23%; current best). Remaining ID errors are mostly
+  track: test HOTA 40.3** (MOTA 75.8, IDF1 45.0, false boxes −23%). **+ fine-tuned RF-DETR Medium
+  (SoccerTrack train clips, 30 epochs), person threshold 0.7 chosen on val: test HOTA 45.7**
+  (DetA 70.1, AssA 30.0, MOTA 85.9, IDF1 51.6, false boxes −49%, misses −40%; **current best**;
+  add `--weights <...>/rfdetr-medium-st2/checkpoint_best_total.pth --weights-tag st2
+  --person-threshold 0.7`). Validation (M2 + M10): 50.0 → 62.7. Remaining ID errors are mostly
   swaps between players really close together (often teammates): occlusion, not one player with
   two tracks.
   See `docs/eval-results.md`.
 - Scoring library: `trackers.eval` (Apache-2.0, TrackEval port). Always sanity-check new
   datasets: frame base (0 vs 1) and a self-score of 100.
-- AMD's docs say ROCm 7.2.1 on Windows has **no ML training support**. Plan training elsewhere.
+- AMD's docs say ROCm 7.2.1 on Windows has **no ML training support**. Training runs in WSL2
+  (next section).
+
+## Training in WSL2 on gladiator (set up 2026-12-03)
+- Distro `rocm` (Ubuntu 24.04, WSL2, stored at `D:\wsl\rocm`); the old "Ubuntu" distro is WSL1,
+  so don't use it. Shell in: `ssh gladiator 'wsl -d rocm -u root -- bash -l'`. The repo clone
+  lives at `/root/soccer-analysis` (WSL's own disk: fast); SoccerTrack data is read through
+  `/root/st2-mot` -> `/mnt/d/dev/soccer-analysis/data/soccertrack-v2/mot`.
+- Build or refresh: `wsl -d rocm -u root -- bash -l /root/soccer-analysis/scripts/setup_wsl_rocm.sh`
+  (after `uv.lock` changes, git pull there first). **Never `uv sync` / `uv run` in WSL**: it would
+  install PyPI's CUDA torch. The Windows GPU driver is **not** changed (26.11.2 works).
+- Gotchas:
+  - `HSA_ENABLE_DXG_DETECTION=1` and `ROCM_PATH=/opt/rocm-7.2.1` come from
+    `/etc/profile.d/rocm-wsl.sh`, so use `bash -l`.
+  - `/opt/rocm` is a real folder (made by librocdxg), not ROCm's link: the libraries are in
+    `/opt/rocm-7.2.1/lib`.
+  - WSL gets 15 GB of RAM by default; training used about 4 GB.
+- **Licenses:**
+  - `librocdxg` (MIT + one AMD-proprietary binary) is allowed only as machine-side GPU
+    plumbing (owner's decision, 2026-12-03).
+  - Never ship it, and never add it to the repo or the lock file.
+  - The `rfdetr[train]` extra is the optional `train` extra in pyproject (license-checked).
+  - Details: `docs/licensing.md`.
+- Jobs: `uv run python scripts/remote_job.py start NAME --wsl --no-pull -- scripts/train_soccertrack.sh [NAME] [EPOCHS]`
+  (also any `.py`, e.g. evaluate_mot with `--gt-dir /root/st2-mot`). Logs and status go to
+  `D:\dev\soccer-analysis\outputs\jobs\NAME\` as usual. Outputs stay in WSL; copy them to
+  `/mnt/d/...` to fetch. (`--no-pull` skips the Windows-side dependency check, which doesn't
+  apply to WSL jobs; `wsl_job.sh` pulls the WSL clone itself.)
+- Speed (RF-DETR Medium, 576 px, batch 8): 4.1 batches/s, 8 GB of GPU memory; 30 epochs on
+  6,715 tiles took 105 min. Tiled detection in WSL: 7.5 fps.
+- Fine-tuned weights: `outputs/train/rfdetr-medium-st2/checkpoint_best_total.pth`, in WSL and
+  copied to `D:\dev\soccer-analysis\outputs\train\`. One class, "player": **no ball, no
+  referees**, so keep the pretrained model for the ball (owner, 2026-12-03). Trained on CC BY
+  data: `docs/attributions.md` ships with the weights.
 
 ## Running the Phase 0 baseline
 ```bash
@@ -424,6 +467,9 @@ belong on the Windows/AMD PC.
     20-second clip (table in the devlog). Defaults set: Medium, ball threshold 0.3. Pitch-keypoint options
     researched in `docs/pitch-keypoints.md` (nothing built).
     Possible next steps: filter out non-players (pitch mask / team classification), fine-tune RF-DETR on soccer classes.
+  - ✅ **Fine-tuned RF-DETR Medium on SoccerTrack** (2026-12-03, WSL2 on gladiator): test HOTA
+    40.3 → 45.7. Possible next: more epochs (still improving at 30), a ball class from another
+    dataset, Veo footage.
   - ✅ **Tested on SoccerTrack v2** with an evaluation script (2026-11-30): "before training"
     baseline test HOTA 19.3 (see `docs/eval-results.md`).
   - ✅ **Windows/AMD PC set up as a remote GPU worker** (2026-11-30; see "Remote GPU worker").
