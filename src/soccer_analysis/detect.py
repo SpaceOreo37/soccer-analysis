@@ -58,8 +58,14 @@ def run_detection(
     save_threshold: float = SAVE_THRESHOLD,
     max_frames: int | None = None,
     tiling: str = "auto",
+    weights: Path | None = None,
 ) -> Path:
-    """tiling: "auto" (tile frames at least 2:1 wide, e.g. panoramas; not 16:9), "on" or "off"."""
+    """tiling: "auto" (tile frames at least 2:1 wide, e.g. panoramas; not 16:9), "on" or "off".
+
+    weights: a fine-tuned checkpoint (scripts/train_detector.py, e.g. checkpoint_best_total.pth)
+    instead of the pretrained COCO weights. Our fine-tuned models have one class, "player", so
+    every box they output is kept as a person; they don't detect the ball.
+    """
     import rfdetr  # heavy import (torch); keep it inside the function
     import torch
     from rfdetr.assets.coco_classes import COCO_CLASSES
@@ -76,7 +82,13 @@ def run_detection(
         print(f"  tiling: {len(tiles)} tiles of {tiles[0][2] - tiles[0][0]}x{tiles[0][3] - tiles[0][1]} px", flush=True)
 
     t0 = time.perf_counter()
-    model = getattr(rfdetr, RFDETR_SIZES[size])(device=device)
+    if weights is not None:
+        weights = Path(weights)
+        if not weights.exists():
+            raise FileNotFoundError(f"weights not found: {weights}")
+        model = getattr(rfdetr, RFDETR_SIZES[size])(pretrain_weights=str(weights), device=device)
+    else:
+        model = getattr(rfdetr, RFDETR_SIZES[size])(device=device)
     config = model.model_config
     setup_seconds = time.perf_counter() - t0
 
@@ -88,16 +100,21 @@ def run_detection(
             det = predict_tiled(model, rgb, save_threshold, tiles)
         else:
             det = model.predict(rgb, threshold=save_threshold, include_source_image=False)
-        keep = np.isin(det.class_id, list(KEEP))
-        det = det[keep]
+        if weights is None:
+            det = det[np.isin(det.class_id, list(KEEP))]
+            labels = [KEEP[int(c)] for c in det.class_id]
+            sources = [COCO_CLASSES[int(c)] for c in det.class_id]
+        else:  # fine-tuned, single class "player"
+            labels = ["person"] * len(det)
+            sources = ["player"] * len(det)
         now = time.perf_counter()
         writer.add(
             frame=index,
             time_ms=(now - t_prev) * 1000.0,  # whole iteration: decode + convert + inference
             xyxy=det.xyxy,
             confidence=det.confidence,
-            labels=[KEEP[int(c)] for c in det.class_id],
-            source_classes=[COCO_CLASSES[int(c)] for c in det.class_id],
+            labels=labels,
+            source_classes=sources,
         )
         t_prev = now
         if index % 50 == 0:
@@ -117,7 +134,9 @@ def run_detection(
             "resolution": config.resolution,
             "weights": Path(str(config.pretrain_weights)).name,
             "license": getattr(config, "license", "unknown"),
-            "kept_classes": {"person": "COCO 1 'person'", "ball": "COCO 37 'sports ball'"},
+            "fine_tuned": str(weights) if weights is not None else None,
+            "kept_classes": ({"person": "COCO 1 'person'", "ball": "COCO 37 'sports ball'"} if weights is None
+                             else {"person": "all classes of the fine-tuned model (player)"}),
         },
         "tiling": {
             "mode": tiling,

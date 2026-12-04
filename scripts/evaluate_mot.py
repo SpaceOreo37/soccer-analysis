@@ -85,6 +85,8 @@ def main() -> None:
     parser.add_argument("--sequences", help="comma-separated subset (default: all)")
     parser.add_argument("--max-frames", type=int, help="only the first N frames of each clip (smoke tests)")
     parser.add_argument("--redetect", action="store_true", help="re-run detection even if cached")
+    parser.add_argument("--weights", type=Path, help="fine-tuned RF-DETR checkpoint instead of pretrained COCO")
+    parser.add_argument("--weights-tag", help="name for --weights in run names (default: its folder name)")
     parser.add_argument("--frame-base", type=int, default=1, help="first frame number in the ground truth")
     parser.add_argument("--scored-classes", type=int_list, default=[1], help="GT class IDs to score, e.g. 1")
     parser.add_argument("--distractor-classes", type=int_list, default=[],
@@ -98,7 +100,8 @@ def main() -> None:
     # Detections are cached in the base folder; each tracking variant gets its own folder (with a
     # copy of the detections) so results of different trackers never overwrite each other. The old
     # ByteTrack runs kept the plain base name.
-    base_name = f"rfdetr-{args.size}-tiling-{args.tiling}"
+    weights_tag = (args.weights_tag or args.weights.resolve().parent.name) if args.weights else None
+    base_name = f"rfdetr-{args.size}" + (f"-{weights_tag}" if weights_tag else "") + f"-tiling-{args.tiling}"
     metre_pitch = bool(args.pitch_dir and args.calib_dir and (args.pitch_filter_args or {}).get("mode") != "outline")
     variant = (("-pitchm" if metre_pitch else "-pitch") if args.pitch_dir else "") + \
               ("" if args.tracker == "bytetrack" and not args.stitch else f"-{args.tracker}") + \
@@ -138,7 +141,7 @@ def main() -> None:
         if args.redetect or not cached.exists() or \
                 json.loads(cached.read_text()).get("tiling", {}).get("mode", "off") != args.tiling:
             run_detection(video, det_dir, size=args.size, device=args.device, max_frames=args.max_frames,
-                          tiling=args.tiling)
+                          tiling=args.tiling, weights=args.weights)
         if args.stitch and args.colour and not (det_dir / "appearance.parquet").exists():
             print("  computing shirt colours (appearance stage)", flush=True)
             run_appearance(video, det_dir)
@@ -195,6 +198,7 @@ def main() -> None:
         "tag": tag,
         "sequences": sequences,
         "detector": f"rfdetr-{args.size}",
+        "weights": str(args.weights) if args.weights else None,
         "device": args.device,
         "max_frames": args.max_frames,
         "tiling": args.tiling,

@@ -41,6 +41,7 @@ def main() -> None:
     parser.add_argument("--size", choices=sorted(RFDETR_SIZES), default=DEFAULT_SIZE, help=f"RF-DETR size (default {DEFAULT_SIZE})")
     parser.add_argument("--device", default="mps", help="mps (Mac GPU), cuda (NVIDIA / AMD ROCm), or cpu")
     parser.add_argument("--run-name", help="default: rfdetr-<size>")
+    parser.add_argument("--weights", type=Path, help="fine-tuned RF-DETR checkpoint (persons only, no ball)")
     parser.add_argument("--stages", default=",".join(DEFAULT_STAGES), help=f"comma-separated subset of {STAGES}")
     parser.add_argument("--max-frames", type=int, help="only the first N frames (smoke tests)")
     parser.add_argument("--tracker", default=DEFAULT_TRACKER, choices=sorted(TRACKERS),
@@ -79,7 +80,7 @@ def main() -> None:
     if "detect" in stages:
         t = time.perf_counter()
         run_detection(source, run_dir, size=args.size, device=args.device, max_frames=args.max_frames,
-                      tiling=args.tiling)
+                      tiling=args.tiling, weights=args.weights)
         timing = json.loads((run_dir / "detect.json").read_text())["timing"]
         print(f"detect: {time.perf_counter() - t:.1f} s | burst {timing.get('burst_fps')} fps | "
               f"sustained {timing.get('sustained_fps')} fps")

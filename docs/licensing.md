@@ -169,6 +169,39 @@ license decision is really one question: do we keep Ultralytics YOLO in the pipe
 ### Option D: Closed source + Ultralytics Enterprise License
 - Listed for completeness. It conflicts with your open-source goal and costs money.
 
+## Training environment on gladiator (WSL2), checked 2026-12-03
+
+Built by `scripts/setup_wsl_rocm.sh` inside a WSL2 Ubuntu 24.04 distro ("rocm") on gladiator.
+None of the machine-side pieces below goes into our repo, our lock file or anything we ship.
+
+- **Owner's decision (2026-12-03): librocdxg is allowed as machine-side GPU plumbing**, like
+  the Windows GPU driver. It's AMD's bridge between Linux ROCm and the Windows driver
+  (`rocdxg-roct` 1.2.2, sha256-pinned). It's MIT, except one bundled binary
+  (`libthunk_proxy.a`) under an AMD proprietary license: free to redistribute in binary form,
+  but no reverse engineering. It's installed only on gladiator and never shipped.
+- **ROCm 7.2.1 runtime libraries** (AMD apt repo, installed with `--no-install-recommends`):
+  - Most are MIT: HIP, MIOpen, rocBLAS, hipBLAS(Lt), hipFFT/rocFFT, hipRAND/rocRAND,
+    hipSPARSE(Lt)/rocSPARSE, hipSOLVER, roctracer, rocm-smi-lib, rocm-core, libdrm-amdgpu.
+  - BSD: rocSOLVER, RCCL (NCCL-derived). NCSA: hsa-rocr. Apache-2.0 with LLVM exception: comgr.
+  - **Kept out:** SuiteSparse/CHOLMOD (partly LGPL/GPL). hipSOLVER only *recommends* it and
+    doesn't link it.
+  - `pciutils` (GPL-2) comes in because AMD's `rocminfo` needs it. It's a separate
+    command-line tool (`lspci`) that our process never loads, the same as `git`, `gcc` and
+    `ffmpeg`, which we use as programs everywhere.
+- **PyTorch for ROCm** (AMD's Linux wheels: torch 2.9.1, torchvision 0.24.0, triton 3.5.1):
+  BSD / BSD / MIT, the same family as the Windows wheels already in use. PyPI's CUDA torch and
+  its NVIDIA packages (NVIDIA's own license) are deliberately *not* installed.
+- **`rfdetr[train]` extra** (`uv sync --extra train`). These 31 packages are new compared with
+  the main lock, all checked on PyPI or in their repos:
+  - MIT: attrs, filetype, hotcoco, pillow-avif-plugin, simplejpeg, six, tomlkit.
+  - Apache-2.0: accelerate, aiosignal, faster-coco-eval, frozenlist, kernels,
+    lightning-utilities, multidict, opencv-python-headless, peft, propcache, pyarrow,
+    pytorch-lightning, requests-toolbelt, roboflow (the Apache SDK, not their PML models),
+    torch-hungarian, torchmetrics, yarl.
+  - Dual license: aiohttp (Apache-2.0 AND MIT), vernier (MIT OR Apache-2.0).
+  - BSD: psutil, python-dotenv, pycocotools, ultrafast-pycocotools.
+  - PSF: aiohappyeyeballs.
+
 ## Not licensing, but related (for Phase 6)
 
 Footage of youth/high-school players is personal data of minors. Before piloting with real
