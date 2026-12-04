@@ -50,13 +50,17 @@ if ! dpkg -s amdgpu-install >/dev/null 2>&1; then
 fi
 apt-get install -y -qq --no-install-recommends \
   hip-runtime-amd miopen-hip hipblas hipblaslt hipfft hiprand hipsolver hipsparse hipsparselt rccl rocblas rocsolver >/dev/null
+# The librocdxg package creates a real /opt/rocm/lib folder, so ROCm's usual /opt/rocm ->
+# /opt/rocm-$ROCM link can't be made: point the loader at the versioned folder directly.
+echo "/opt/rocm-$ROCM/lib" > /etc/ld.so.conf.d/rocm-$ROCM.conf
 ldconfig
-# ROCm releases before 7.13 only look for the WSL GPU when this is set.
-cat > /etc/profile.d/rocm-wsl.sh <<'EOF'
+# ROCm releases before 7.13 only look for the WSL GPU when HSA_ENABLE_DXG_DETECTION is set.
+cat > /etc/profile.d/rocm-wsl.sh <<EOF
 export HSA_ENABLE_DXG_DETECTION=1
-export PATH="/opt/rocm/bin:$HOME/.local/bin:$PATH"
+export ROCM_PATH=/opt/rocm-$ROCM
+export PATH="/opt/rocm-$ROCM/bin:\$HOME/.local/bin:\$PATH"
 EOF
-export HSA_ENABLE_DXG_DETECTION=1 PATH="/opt/rocm/bin:$HOME/.local/bin:$PATH"
+. /etc/profile.d/rocm-wsl.sh
 
 echo "[4/6] uv $UV_VERSION"
 if ! uv --version 2>/dev/null | grep -q "$UV_VERSION"; then
