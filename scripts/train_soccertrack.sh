@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Fine-tune RF-DETR on SoccerTrack v2 (official split) in the WSL training environment.
+# Safe to re-run: data prep is skipped if the dataset exists; training resumes from last.ckpt.
+#   uv run python scripts/remote_job.py start train-st2 --wsl -- scripts/train_soccertrack.sh [NAME] [EPOCHS]
+set -euo pipefail
+NAME=${1:-rfdetr-medium-st2}
+EPOCHS=${2:-30}
+MOT=/root/st2-mot                       # -> /mnt/d/dev/soccer-analysis/data/soccertrack-v2/mot
+DATA=data/soccertrack-v2/coco-tiles     # in WSL's own disk (fast reads during training)
+OUT=outputs/train/$NAME
+[ -e "$MOT" ] || ln -sfn /mnt/d/dev/soccer-analysis/data/soccertrack-v2/mot "$MOT"
+if [ ! -f "$DATA/meta.json" ]; then
+  rm -rf "$DATA"
+  echo "== data prep $(date -Is)"
+  .venv/bin/python -u scripts/prepare_detection_data.py --gt-dir "$MOT" --every 25 --out "$DATA"
+fi
+resume=""
+[ -f "$OUT/last.ckpt" ] && resume="--resume" && echo "== resuming from $OUT/last.ckpt"
+echo "== training $(date -Is)"
+.venv/bin/python -u scripts/train_detector.py --dataset "$DATA" --out "$OUT" --size medium --epochs "$EPOCHS" \
+  --batch-size 8 --grad-accum 2 --num-workers 6 --checkpoint-interval 5 $resume
+echo "== done $(date -Is)"

@@ -67,8 +67,8 @@ def default_fetch(script: str, args: list[str]) -> list[str]:
 
 
 def start(a: argparse.Namespace) -> None:
-    if not a.command or not a.command[0].endswith(".py"):
-        sys.exit("Give the job as: start NAME -- scripts/<script>.py [args...]")
+    if not a.command or not a.command[0].endswith((".py", ".sh") if a.wsl else ".py"):
+        sys.exit("Give the job as: start NAME -- scripts/<script>.py [args...]  (--wsl: .py or .sh)")
     script, args = a.command[0], a.command[1:]
     remote = a.remote_repo
     job_dir = f"{remote}\\outputs\\jobs\\{a.name}"
@@ -78,15 +78,18 @@ def start(a: argparse.Namespace) -> None:
         git_pull(a.host, remote)
     if "--source" in args:  # pipeline jobs: make sure the input video is on the PC
         ensure_remote_file(a.host, remote, Path(arg_value(args, "--source")))
-    if "--device" not in args:
-        args += ["--device", "cuda"]  # the AMD GPU under ROCm
+    if "--device" not in args and script.endswith(".py") and Path(script).name != "prepare_detection_data.py":
+        args += ["--device", "cuda"]  # the AMD GPU under ROCm (also in WSL)
 
     job = {
         "name": a.name,
         "created": datetime.now().isoformat(timespec="seconds"),
         "repo": remote,
-        "python": f"{remote}\\.venv\\Scripts\\python.exe",
-        "args": ["-u", script.replace("/", "\\"), *args],
+        # --wsl: run inside the WSL training distro (scripts/wsl_job.sh), which uses its own repo
+        # clone (/root/soccer-analysis) and .venv; outputs stay in WSL until copied out.
+        "python": "wsl.exe" if a.wsl else f"{remote}\\.venv\\Scripts\\python.exe",
+        "args": (["-d", a.wsl, "-u", "root", "--", "bash", "-l", "/root/soccer-analysis/scripts/wsl_job.sh", script, *args]
+                 if a.wsl else ["-u", script.replace("/", "\\"), *args]),
         "fetch": default_fetch(script, args) + (a.fetch or []),
     }
     job_b64 = base64.b64encode(json.dumps(job, indent=2).encode()).decode()
@@ -185,6 +188,7 @@ def main() -> None:
     p.add_argument("--no-pull", action="store_true", help="skip git pull on the PC")
     p.add_argument("--force", action="store_true", help="replace a finished/failed job with the same name")
     p.add_argument("--fetch", action="append", help="extra result path pattern to fetch later (repo-relative)")
+    p.add_argument("--wsl", nargs="?", const="rocm", help="run inside this WSL distro (default rocm): training jobs")
     p = sub.add_parser("status", help="show state and the end of the log")
     p.add_argument("name")
     p.add_argument("--lines", type=int, default=15)
