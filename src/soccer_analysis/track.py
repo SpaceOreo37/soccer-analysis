@@ -140,13 +140,16 @@ def run_tracking(
     space: str | None = None,
     space_args: dict | None = None,
     pitch_filter_args: dict | None = None,
+    person_threshold: float | None = None,
 ) -> Path:
     """`tracker`: a key of TRACKERS. `tracker_args`: extra constructor arguments that override
     the defaults below (e.g. {"lost_track_buffer": 125}). `calib`: pitch calibration JSON
     (calibration.py). `space`: "pitch" (default with a calibration) or "image" (track image
     boxes, the default without one). `space_args`: {"box_m": .., "box_frac": ..} for "pitch".
     `pitch_filter_args` (pitch filter with a calibration): {"margin_m", "track_margin_m",
-    "track_min_frac", "track_stage"}, or {"mode": "outline"} for the old per-box image filter."""
+    "track_min_frac", "track_stage"}, or {"mode": "outline"} for the old per-box image filter.
+    `person_threshold`: overrides the detector's person operating threshold (detect.json), e.g.
+    for a fine-tuned detector whose confidence scores are on a different scale."""
     import inspect
 
     import supervision as sv
@@ -157,7 +160,7 @@ def run_tracking(
     fps = detect["video"]["fps"]
     # Each detector at its own default operating point (its confidence scores aren't
     # comparable across models): RF-DETR 0.5, the YOLO baseline 0.25.
-    threshold = detect["operating_threshold"]["person"]
+    threshold = person_threshold if person_threshold is not None else detect["operating_threshold"]["person"]
 
     tracker_class = getattr(trackers, TRACKERS[tracker])
     accepted = inspect.signature(tracker_class.__init__).parameters
@@ -296,6 +299,7 @@ def run_tracking(
         "created": datetime.now().isoformat(timespec="seconds"),
         "tracker": f"{TRACKERS[tracker]} (trackers)",
         "tracker_args": {**TRACKER_DEFAULTS.get(tracker, {}), **(tracker_args or {})},
+        "person_threshold": threshold,
         "config": {k: v if isinstance(v, (int, float, str, bool)) else type(v).__name__ for k, v in config.items()},
         "input": "detections.parquet (label == 'person')",
         "dedupe_iou": dedupe_iou,

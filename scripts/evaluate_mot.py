@@ -86,6 +86,9 @@ def main() -> None:
     parser.add_argument("--max-frames", type=int, help="only the first N frames of each clip (smoke tests)")
     parser.add_argument("--redetect", action="store_true", help="re-run detection even if cached")
     parser.add_argument("--weights", type=Path, help="fine-tuned RF-DETR checkpoint instead of pretrained COCO")
+    parser.add_argument("--person-threshold", type=float,
+                        help="person confidence threshold for tracking (default: the detector's, 0.5); "
+                             "run name gets -thr<value>")
     parser.add_argument("--colour-min-conf", type=float,
                         help="compute shirt colours for person boxes down to this confidence (default: the "
                              "operating threshold, 0.5); needed to try lower tracker thresholds")
@@ -112,6 +115,8 @@ def main() -> None:
     space = args.space or (DEFAULT_SPACE if args.calib_dir else "image")
     if args.calib_dir:
         variant += {"gated": "-gated", "pitch": "-pitchspace", "image": "-calib"}[space]
+    if args.person_threshold is not None:
+        variant += f"-thr{args.person_threshold:g}"
     run_name = args.run_name or base_name + variant
     detections_from = args.detections_from or (base_name if run_name != base_name else None)
     out = REPO_ROOT / "outputs" / "eval" / dataset / run_name
@@ -160,7 +165,8 @@ def main() -> None:
                      tracker=args.tracker, tracker_args=args.tracker_args,
                      stitch=args.stitch, stitch_args=args.stitch_args, colour=args.colour,
                      calib=args.calib_dir / f"{seq}.json" if args.calib_dir else None, space=space,
-                     space_args=args.space_args, pitch_filter_args=args.pitch_filter_args)
+                     space_args=args.space_args, pitch_filter_args=args.pitch_filter_args,
+                     person_threshold=args.person_threshold)
         track_s = time.perf_counter() - t
 
         n = frames_processed(run_dir)
@@ -202,6 +208,7 @@ def main() -> None:
         "sequences": sequences,
         "detector": f"rfdetr-{args.size}",
         "weights": str(args.weights) if args.weights else None,
+        "person_threshold": args.person_threshold,
         "device": args.device,
         "max_frames": args.max_frames,
         "tiling": args.tiling,
