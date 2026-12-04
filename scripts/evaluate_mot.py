@@ -86,6 +86,9 @@ def main() -> None:
     parser.add_argument("--max-frames", type=int, help="only the first N frames of each clip (smoke tests)")
     parser.add_argument("--redetect", action="store_true", help="re-run detection even if cached")
     parser.add_argument("--weights", type=Path, help="fine-tuned RF-DETR checkpoint instead of pretrained COCO")
+    parser.add_argument("--colour-min-conf", type=float,
+                        help="compute shirt colours for person boxes down to this confidence (default: the "
+                             "operating threshold, 0.5); needed to try lower tracker thresholds")
     parser.add_argument("--weights-tag", help="name for --weights in run names (default: its folder name)")
     parser.add_argument("--frame-base", type=int, default=1, help="first frame number in the ground truth")
     parser.add_argument("--scored-classes", type=int_list, default=[1], help="GT class IDs to score, e.g. 1")
@@ -144,7 +147,7 @@ def main() -> None:
                           tiling=args.tiling, weights=args.weights)
         if args.stitch and args.colour and not (det_dir / "appearance.parquet").exists():
             print("  computing shirt colours (appearance stage)", flush=True)
-            run_appearance(video, det_dir)
+            run_appearance(video, det_dir, min_confidence=args.colour_min_conf)
         if det_dir != run_dir:
             run_dir.mkdir(parents=True, exist_ok=True)
             for name in ("detect.json", "frames.parquet", "detections.parquet", "appearance.parquet"):
