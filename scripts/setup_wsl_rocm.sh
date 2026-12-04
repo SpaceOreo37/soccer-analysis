@@ -71,7 +71,7 @@ echo "[5/6] .venv: uv.lock (+train extra) without PyPI torch/CUDA, then AMD ROCm
 cd "$REPO"
 [ -x .venv/bin/python ] || uv venv -q --python 3.12 .venv
 uv export --frozen --no-hashes --no-header --no-emit-project --extra train \
-  | grep -vE '^(torch|torchvision|triton|nvidia-|cuda-)' > /tmp/req-wsl.txt
+  | grep -vE '^(torch|torchvision|triton)==|^(nvidia-|cuda-)' > /tmp/req-wsl.txt
 # --no-deps: the export already pins every package; resolving again would pull PyPI's torch back in.
 uv pip install -q --python .venv/bin/python --no-deps -r /tmp/req-wsl.txt
 for w in $TORCH $TORCHVISION $TRITON; do (cd "$CACHE" && wget -q -nc "$WHEELS/$w"); done
