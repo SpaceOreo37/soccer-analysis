@@ -39,7 +39,7 @@ def ps(host: str, script: str, check: bool = True) -> str:
     encoded = base64.b64encode(full.encode("utf-16-le")).decode()
     r = subprocess.run(["ssh", "-o", "BatchMode=yes", host,
                         f"powershell -NoProfile -NonInteractive -EncodedCommand {encoded}"],
-                       text=True, capture_output=True)
+                       text=True, capture_output=True, encoding="utf-8", errors="replace")  # logs can hold non-UTF-8 bytes (Windows console output)
     clean = lambda t: "\n".join(l for l in t.replace("\r", "").splitlines()
                                 if not l.startswith(("#< CLIXML", "<Objs")))
     if check and r.returncode != 0:

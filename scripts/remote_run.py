@@ -30,7 +30,7 @@ DEFAULT_REMOTE_REPO = r"D:\dev\soccer-analysis"
 
 def run(cmd: list[str], check: bool = True, capture: bool = False) -> subprocess.CompletedProcess[str]:
     print("$", " ".join(shlex.quote(c) for c in cmd), flush=True)
-    return subprocess.run(cmd, check=check, text=True, capture_output=capture)
+    return subprocess.run(cmd, check=check, text=True, capture_output=capture, encoding="utf-8", errors="replace")
 
 
 def ssh(host: str, command: str, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess[str]:
