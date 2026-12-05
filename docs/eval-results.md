@@ -478,3 +478,30 @@ track IDs, because more players are now found in the hard far-side areas of M9.
 
 Run name `rfdetr-medium-st2-tiling-auto-pitchm-ocsort-stitch-colour-gated-thr0.7`. The
 fine-tuned model detects players only: no ball, no referees.
+
+## 2026-12-04: 60 epochs instead of 30 (resumed): test HOTA 44.5, no gain
+
+Same data, split and settings as the 30-epoch run, resumed from its last checkpoint to epoch 60
+(`outputs/train/rfdetr-medium-st2-e60`). Best validation mAP50-95: epoch 53, **0.749** (30-epoch
+run: 0.745). Person threshold re-chosen on validation (M2 + M10), test scored once.
+Run name `rfdetr-medium-st2e60-tiling-auto-pitchm-ocsort-stitch-colour-gated-thr<X>`.
+
+| Validation (M2 + M10), 60 epochs | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|---|
+| 0.3 | 57.76 | 80.07 | 41.78 | 94.45 | 62.89 | 479 | 11,138 | 2,945 |
+| 0.4 | 58.54 | 80.48 | 42.68 | 94.94 | 63.72 | 409 | 9,662 | 3,206 |
+| 0.5 | 58.33 | 80.86 | 42.19 | 95.51 | 65.09 | 381 | 7,747 | 3,668 |
+| 0.6 | 59.79 | 80.36 | 44.58 | 95.07 | 66.76 | 359 | 8,688 | 3,902 |
+| 0.7 | 58.45 | 81.50 | 42.02 | 96.04 | 65.28 | 275 | 4,911 | 5,223 |
+| **0.8 (chosen)** | **63.07** | 80.80 | **49.33** | 94.54 | **69.50** | **214** | 3,163 | 10,965 |
+| *30 epochs, 0.7 (for comparison)* | *62.65* | *81.11* | *48.51* | *96.01* | *70.73* | *248* | *4,260* | *5,973* |
+
+| Test (M7 + M9) | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
+|---|---|---|---|---|---|---|---|---|
+| **30 epochs, threshold 0.7 (current best)** | **45.7** | **70.1** | 30.0 | **85.9** | **51.6** | 398 | 8,228 | **28,346** |
+| 60 epochs, threshold 0.8 | 44.5 | 64.6 | **30.8** | 78.3 | 50.6 | **323** | **3,800** | 52,861 |
+
+Per clip: M7 47.88 → **51.72**, M9 43.32 → 36.05 (M9 misses: 41,121). The high threshold
+drops many real players on M9 (3840×1504, a different camera view from the 4096×1080 validation
+clips). The 30-epoch model stays the default: its validation score is within noise of the
+60-epoch one, and switching because of the test score would break the tuning rule.

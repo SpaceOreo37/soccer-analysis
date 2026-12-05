@@ -847,3 +847,42 @@ The owner was at the PC, and I worked in checkpoints.
 - **gladiator:** `remote_job.py` list / status / fetch / start all work from the new location,
   and a test job (`check_gpu.py`) passed on the RX 7900 XTX. No training job was running; the
   WSL distro and the trained weights were not touched.
+
+## 2026-12-04: Longer fine-tune (60 epochs): no test gain, 30-epoch model stays the best
+
+- **What ran:** one background job on gladiator (`train-e60`, WSL), started 07:05 PC time,
+  done 09:44. It ran without the Mac (the owner was at school, where Tailscale mostly can't
+  connect).
+  1. **Resume:** training continued from the 30-epoch run's `last.ckpt` to epoch 60, in a new
+     folder `outputs/train/rfdetr-medium-st2-e60` (the 30-epoch folder is untouched). Same
+     data, split and settings. RF-DETR's "step" schedule keeps the learning rate at 1e-4 until
+     epoch 100, so this trains like one straight 60-epoch run. 30 extra epochs: 110 min, 8.1 GB.
+  2. **Best checkpoint on validation mAP (M2 + M10):** epoch 53, mAP50-95 **0.749** (was 0.745
+     at epoch 29). Small gain; it improved at epochs 42, 44–46 and 53, then stopped.
+  3. **Person threshold re-chosen on validation** (same sweep 0.3–0.8): 0.8 won (HOTA 63.1).
+  4. **Test once:** HOTA **44.5** vs 45.7 for the 30-epoch model. Worse.
+- **Why worse:** at threshold 0.8 the model misses many players on M9 (misses 41k on M9 alone;
+  M9 HOTA 43.3 → 36.1), while M7 improved (47.9 → 51.7). M9 is the 3840×1504 clip; the
+  validation clips are 4096×1080 and don't show this. The validation curve was also jumpy
+  (58.5 at 0.7, then 63.1 at 0.8), so the choice of threshold is not very stable with only
+  two validation clips.
+- **Decision (recommended, owner to confirm):** keep the 30-epoch model as the default and the
+  headline (test HOTA 45.7). The 60-epoch model's validation gain (63.1 vs 62.7) is within
+  noise. We don't re-tune the 60-epoch threshold using test numbers; that would be picking
+  settings by the test score.
+- **Lesson:** a better detector (mAP 0.745 → 0.749) doesn't guarantee better tracking. The
+  person threshold matters more, and two validation clips aren't enough to choose it reliably.
+  Possible next: choose the threshold with more clips (e.g. hold out training matches in turn,
+  "cross-validation"), or make tracking less sensitive to it.
+- **New scripts:** `score_detector.sh NAME TAG` (validation sweep → pick → test once → copy to
+  `D:`), `train_and_score.sh` (train, then score, as one job), and
+  `train_soccertrack.sh NAME EPOCHS RESUME_FROM` (resumes into a new folder).
+- **Fixed:** `remote_job.py status` crashed on a non-UTF-8 byte in the training log; it now
+  replaces such bytes.
+- **Backups on the Mac (gitignored):**
+  - `outputs/train/rfdetr-medium-st2/checkpoint_best_total.pth`: 30 epochs, 133,803,035 bytes
+    (128 MB), sha256 `3a22cb16…6fb546`.
+  - `outputs/train/rfdetr-medium-st2-e60/checkpoint_best_total.pth`: epoch 53, 133,803,163
+    bytes (128 MB), sha256 `5d98bd0c…283b64`. Next to it: `metrics.csv`, `score_summary.json`.
+  - The first automatic copy failed: scp timed out on school Wi-Fi. I copied the files again
+    once the connection worked.

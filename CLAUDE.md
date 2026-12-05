@@ -104,6 +104,9 @@ scripts/               runnable entry points
                        `start NAME --wsl -- <script>.py|.sh` runs it in the WSL training distro (wsl_job.sh)
   prepare_detection_data.py  SoccerTrack clips + GT -> COCO tiles for training (refuses the test clips)
   train_detector.py    fine-tune RF-DETR (resumable); train_soccertrack.sh = prep + train, re-runnable
+                       (3rd arg RESUME_FROM = continue an earlier run in a new folder)
+  score_detector.sh    (WSL) fine-tuned weights: val threshold sweep 0.3-0.8 -> pick -> test once -> copy to D:
+  train_and_score.sh   (WSL) train_soccertrack.sh then score_detector.sh, as one background job
   setup_wsl_rocm.sh    (in WSL on gladiator) ROCm 7.2.1 + librocdxg + .venv with AMD's Linux torch + train extra
   pitch_from_keypoints.py  SoccerTrack raw/<seq>_keypoints.json (+ lens) -> configs/pitch/ and configs/calib/
   render_radar.py      radar (top-down pitch) video from a run's tracks in metres, optionally next to the GT
@@ -349,7 +352,9 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   (SoccerTrack train clips, 30 epochs), person threshold 0.7 chosen on val: test HOTA 45.7**
   (DetA 70.1, AssA 30.0, MOTA 85.9, IDF1 51.6, false boxes −49%, misses −40%; **current best**;
   add `--weights <...>/rfdetr-medium-st2/checkpoint_best_total.pth --weights-tag st2
-  --person-threshold 0.7`). Validation (M2 + M10): 50.0 → 62.7. Remaining ID errors are mostly
+  --person-threshold 0.7`). Validation (M2 + M10): 50.0 → 62.7. **60 epochs (2026-12-04): no gain**
+  (val mAP 0.745 → 0.749, but test HOTA 44.5 at its val-chosen threshold 0.8, which loses many
+  players on M9); the 30-epoch model stays the default. Remaining ID errors are mostly
   swaps between players really close together (often teammates): occlusion, not one player with
   two tracks.
   See `docs/eval-results.md`.
@@ -468,8 +473,9 @@ belong on the Windows/AMD PC.
     researched in `docs/pitch-keypoints.md` (nothing built).
     Possible next steps: filter out non-players (pitch mask / team classification), fine-tune RF-DETR on soccer classes.
   - ✅ **Fine-tuned RF-DETR Medium on SoccerTrack** (2026-12-03, WSL2 on gladiator): test HOTA
-    40.3 → 45.7. Possible next: more epochs (still improving at 30), a ball class from another
-    dataset, Veo footage.
+    40.3 → 45.7. 60 epochs tried 2026-12-04: no test gain (44.5). Possible next: choose the
+    person threshold on more clips (cross-validation over training matches), a ball class from
+    another dataset, Veo footage.
   - ✅ **Tested on SoccerTrack v2** with an evaluation script (2026-11-30): "before training"
     baseline test HOTA 19.3 (see `docs/eval-results.md`).
   - ✅ **Windows/AMD PC set up as a remote GPU worker** (2026-11-30; see "Remote GPU worker").
