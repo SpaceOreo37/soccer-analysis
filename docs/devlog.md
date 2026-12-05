@@ -866,10 +866,13 @@ The owner was at the PC, and I worked in checkpoints.
   validation clips are 4096×1080 and don't show this. The validation curve was also jumpy
   (58.5 at 0.7, then 63.1 at 0.8), so the choice of threshold is not very stable with only
   two validation clips.
-- **Decision (recommended, owner to confirm):** keep the 30-epoch model as the default and the
-  headline (test HOTA 45.7). The 60-epoch model's validation gain (63.1 vs 62.7) is within
+- **Decision (owner, 2026-12-04): keep the 30-epoch model as the default** and the headline
+  (test HOTA 45.7). The 60-epoch model's validation gain (63.1 vs 62.7) is within
   noise. We don't re-tune the 60-epoch threshold using test numbers; that would be picking
   settings by the test score.
+- **Known weakness, revisit later (owner, 2026-12-04):** choosing the person threshold on only
+  two validation clips is fragile. The validation curve jumps around between thresholds, and the
+  two validation clips share one camera size (4096×1080), so they say nothing about clips like M9.
 - **Lesson:** a better detector (mAP 0.745 → 0.749) doesn't guarantee better tracking. The
   person threshold matters more, and two validation clips aren't enough to choose it reliably.
   Possible next: choose the threshold with more clips (e.g. hold out training matches in turn,
@@ -886,3 +889,57 @@ The owner was at the PC, and I worked in checkpoints.
     bytes (128 MB), sha256 `5d98bd0c…283b64`. Next to it: `metrics.csv`, `score_summary.json`.
   - The first automatic copy failed: scp timed out on school Wi-Fi. I copied the files again
     once the connection worked.
+
+## 2026-12-04 (afternoon): First coach-facing outputs (M7, Mac only)
+
+- **Goal:** the first things a coach would look at, from the current best pipeline on test clip
+  M7 (128057): (1) a heatmap per team, (2) each team's average shape, (3) distance covered per
+  tracked player, with a note on which numbers to distrust because of ID swaps.
+- **Where it ran:** on the Mac, in seconds, from saved files. I copied M7's (and, for choosing
+  settings, M2's and M10's) detection, shirt-colour and track files from WSL on gladiator, about
+  11 MB per clip. Re-tracking M7 on the Mac from the saved detections reproduced gladiator's
+  result exactly (HOTA 47.878, same 123,293 boxes; positions differ by < 0.0001 m).
+- **New code:**
+  - `teams.py`: splits players into two teams by shirt colour, with no labels. It looks for the
+    two shirt colours shared by the most tracks. Odd shirts are the goalkeepers (one per half)
+    or "unknown".
+  - `coach.py`: heatmaps, distance per track, and the reliability flags.
+  - `coach_plots.py`: the images (matplotlib).
+  - `scripts/coach_report.py`: runs everything for one clip.
+  - `evaluate.match_to_gt`: pairs each of our boxes with a labelled player, for checking only.
+  - matplotlib is now a declared dependency. It was already installed through supervision, so
+    the lock gets no new packages, but `uv.lock` changed. Before the next gladiator job, re-run
+    the Windows setup script (remote_job will ask).
+- **Choices, made on the training/validation clips (not on M7):**
+  - **Distance:** positions are smoothed over 1 s, then summed in 0.2 s steps. Without smoothing,
+    the labelled players on training clip 118575 "ran" about 1,240 m in 4 min; with it, about
+    510 m (127 m/min), which is realistic. Longer smoothing keeps shaving off 5–10%, so the
+    method is about ±10%.
+  - **Team per box, not per track:** each box's team comes from the track's shirt colour
+    averaged over 3 s. Validation: right team for 93% / 97.5% of outfield boxes (M2 / M10),
+    against 81% / 89% when a whole track gets one team. Many long tracks swap between players
+    of different teams for minutes.
+  - **Reliability flags:**
+    - on screen < 50% of the clip;
+    - shirt says the other team > 10% of the time;
+    - > 10 close calls (< 1.5 m) with teammates.
+    On validation, 15 of 18 long tracks that pass are really one player (≥ 90% of the time).
+    None of the flagged long tracks on M2 is clean, and 1 of 8 on M10.
+  - **One fix after looking at M7, checked on validation:** the goalkeeper pick preferred the
+    longest odd-shirt track. On M7, that was a mixed track (61% keeper). It now prefers
+    clearly odd shirts. Validation results are identical.
+- **M7 results** (images in `outputs/coach/128057/`, gitignored):
+  - Teams: white (defends right) and blue (defends left). Right team for **97%** of outfield
+    boxes.
+  - **Only 2 of 33 tracks (≥ 30 s) pass all checks.**
+    - #117: 99.9% one player, 381 m in 3.4 min.
+    - #10: passes but is really only 57% one player. It's a same-shirt swap with 8 close
+      calls, just under the limit.
+  - The short "split" tracks are mostly clean (≥ 96% one player): their numbers are right, but
+    each is only part of a player's match.
+  - **Honest summary:** the team heatmaps are trustworthy. Per-player distances and average
+    positions mostly aren't yet, because tracks mix players. That's the same weakness as AssA
+    30 / IDF1 52 in the scores.
+- **Next:** better ID keeping is what unlocks per-player numbers (e.g. jersey numbers, or a
+  coach confirming identities, Phase 3). An "average shape" relative to the team's centre each
+  moment would be less blurred by play moving end to end.

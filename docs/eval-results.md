@@ -505,3 +505,23 @@ Per clip: M7 47.88 → **51.72**, M9 43.32 → 36.05 (M9 misses: 41,121). The hi
 drops many real players on M9 (3840×1504, a different camera view from the 4096×1080 validation
 clips). The 30-epoch model stays the default: its validation score is within noise of the
 60-epoch one, and switching because of the test score would break the tuning rule.
+
+## 2026-12-04: Coach outputs: team split and reliability flags (checked against labels)
+
+`scripts/coach_report.py --gt ...` compares the coach outputs with the labels. Settings were
+chosen on the validation clips (M2 + M10), then applied to M7 (test) once. Run:
+`rfdetr-medium-st2-tiling-auto-pitchm-ocsort-stitch-colour-gated-thr0.7` (current best).
+
+| Clip | Outfield boxes in the right team | Long tracks passing checks | …of those ≥ 90% one player | Flagged long tracks (≥ 50% on screen) | …of those ≥ 90% one player | Distance error, clean full-length tracks |
+|---|---|---|---|---|---|---|
+| M2 (val) | 93.1% | 2 | 1 | 16 | 0 | +2.8% (1 track) |
+| M10 (val) | 97.5% | 12 | 10 | 8 | 1 | median +0.4%, max 3.6% (9 tracks) |
+| **M7 (test)** | **97.1%** | 2 | 1 | 17 | 0 | +0.4% (1 track) |
+
+- Team per box (shirt colour averaged over 3 s) vs one team per track: M2 81.4% → 93.1%,
+  M10 88.8% → 97.5%.
+- Distance method (1 s smoothing, 0.2 s steps), on training clip 118575's labels: raw
+  frame-to-frame sums give a median of 1,239 m per player in 4 min (impossible). With
+  smoothing: 1 s 507 m, 2 s 472 m, 3 s 446 m. About ±10% from the method alone.
+- When a track really is one player, its distance matches that player's labelled distance
+  within a few percent. The problem is tracks that mix players, not the metre conversion.

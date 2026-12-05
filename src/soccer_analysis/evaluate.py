@@ -85,3 +85,31 @@ def evaluate(gt_dir: Path, tracker_dir: Path, scored_classes: list[int], distrac
         metrics=["CLEAR", "HOTA", "Identity"],
         class_config=MOTClassConfig(scored_classes=scored_classes, distractor_classes=distractor_classes),
     )
+
+
+def match_to_gt(tracks: pl.DataFrame, gt: pl.DataFrame, frame_base: int = 0, iou_min: float = 0.5) -> pl.DataFrame:
+    """Add `gt_id` to every track box: the labelled player it overlaps best in that frame (one-to-one
+    per frame, Hungarian matching on IoU >= iou_min), or -1. For checking analyses, not for scoring."""
+    import numpy as np
+    from scipy.optimize import linear_sum_assignment
+
+    gt = gt.with_columns((pl.col("frame") - frame_base).alias("frame"),
+                         (pl.col("x") + pl.col("w")).alias("gx2"), (pl.col("y") + pl.col("h")).alias("gy2"))
+    by_frame = {f: g for (f,), g in gt.group_by("frame")}
+    tracks = tracks.with_row_index("_row")
+    gt_id = np.full(len(tracks), -1, dtype=np.int64)
+    for (f,), g in tracks.group_by("frame"):
+        lab = by_frame.get(f)
+        if lab is None:
+            continue
+        a = g.select("x1", "y1", "x2", "y2").to_numpy().astype(np.float64)
+        b = lab.select("x", "y", "gx2", "gy2").to_numpy().astype(np.float64)
+        ix = np.clip(np.minimum(a[:, None, 2], b[None, :, 2]) - np.maximum(a[:, None, 0], b[None, :, 0]), 0, None)
+        iy = np.clip(np.minimum(a[:, None, 3], b[None, :, 3]) - np.maximum(a[:, None, 1], b[None, :, 1]), 0, None)
+        inter = ix * iy
+        area = lambda r: (r[:, 2] - r[:, 0]) * (r[:, 3] - r[:, 1])  # noqa: E731
+        iou = inter / (area(a)[:, None] + area(b)[None, :] - inter)
+        r, c = linear_sum_assignment(-iou)
+        ok = iou[r, c] >= iou_min
+        gt_id[g["_row"].to_numpy()[r[ok]]] = lab["id"].to_numpy()[c[ok]]
+    return tracks.drop("_row").with_columns(pl.Series("gt_id", gt_id))

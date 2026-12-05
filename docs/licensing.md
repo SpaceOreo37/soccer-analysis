@@ -105,6 +105,7 @@ Notes:
 | transformers, tokenizers, safetensors, huggingface_hub, sentencepiece | Loading SigLIP | Apache-2.0 | None. |
 | OpenCV (`opencv-python`) | Image processing, homography | Apache-2.0 | None. |
 | scikit-learn, umap-learn, numpy, scipy, numba | Clustering teams, maths | BSD | None. |
+| matplotlib (direct dependency since 2026-12-04; already in the lock via supervision) | Coach images (heatmaps, charts) | Matplotlib License (PSF-based, BSD-compatible); its own dependencies (contourpy, cycler, fonttools, kiwisolver, pillow, pyparsing, python-dateutil) were already in the lock | Keep its copyright notice if we ever redistribute it. |
 | tqdm, certifi | Progress bars, SSL certificates | MPL-2.0 (+MIT) | None unless we edit their files. |
 | gdown | Downloading models | MIT | None. |
 | ffmpeg (Homebrew build) | Trimming and re-encoding video | **GPL** (built with `--enable-gpl --enable-libx264`) | We run it as a separate program, which doesn't affect our license. It only matters if we ever *bundle* ffmpeg binaries (e.g. in a Docker image); then we'd follow the GPL for ffmpeg itself. |

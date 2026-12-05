@@ -1436,6 +1436,7 @@ name = "soccer-analysis"
 version = "0.0.1"
 source = { editable = "." }
 dependencies = [
+    { name = "matplotlib" },
     { name = "numpy" },
     { name = "opencv-python" },
     { name = "polars" },
@@ -1451,6 +1452,7 @@ train = [
 
 [package.metadata]
 requires-dist = [
+    { name = "matplotlib", specifier = ">=3.8" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "opencv-python", specifier = ">=5.1.0.95" },
     { name = "polars", specifier = ">=2.2.0" },

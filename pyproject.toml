@@ -17,6 +17,7 @@ dependencies = [
     "polars>=2.2.0",             # Parquet stage files (MIT)
     "numpy>=2.5.5",              # BSD-3-Clause
     "opencv-python>=5.1.0.95",   # video I/O, drawing (Apache-2.0)
+    "matplotlib>=3.8",
 ]
 
 [project.optional-dependencies]

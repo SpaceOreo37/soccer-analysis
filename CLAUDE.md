@@ -52,7 +52,7 @@ only works with `<0.28`, and `trackers`/`rfdetr` need `>=0.31`/`>=0.29`.
 | For | Everything in `src/` and our own scripts (RF-DETR, trackers, Phase 1+) | Only `scripts/run_baseline.py` (Roboflow's example, learning only) |
 | Defined in (tracked) | `pyproject.toml` + `uv.lock` | `baseline/pyproject.toml` + `baseline/uv.lock` |
 | Lives in (gitignored) | `.venv/` | `third_party/baseline-venv/` |
-| Key packages | `rfdetr`, `trackers`, `supervision>=0.31` | `ultralytics` (AGPL), `sports`, `supervision>=0.26,<0.28` |
+| Key packages | `rfdetr`, `trackers`, `supervision>=0.31`, `matplotlib` | `ultralytics` (AGPL), `sports`, `supervision>=0.26,<0.28` |
 | Build / refresh | `uv sync` | `scripts/setup_baseline.sh` (= `UV_PROJECT_ENVIRONMENT="$PWD/third_party/baseline-venv" uv sync --project baseline --locked` from the repo root; the path **must be absolute**, otherwise uv resolves it under `baseline/`) |
 | Activate (macOS) | `source .venv/bin/activate` | `source third_party/baseline-venv/bin/activate` |
 | Activate (Windows) | `.venv\Scripts\activate` | `third_party\baseline-venv\Scripts\activate` |
@@ -92,6 +92,9 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   stitch.py            offline track stitching: re-join broken tracks + fill short gaps
   calibration.py       pitch calibration: image pixels -> pitch metres (fisheye + homography + spline), fixed camera
   radar.py             radar view: top-down pitch video of positions in metres
+  teams.py             team split from shirt colours (no labels): per track and per box (3 s window); keepers
+  coach.py             coach numbers: team heatmaps, distance per track (1 s smoothing), reliability flags
+  coach_plots.py       coach images (matplotlib): heatmaps.png, shape.png, distance.png
 configs/pitch/         pitch outlines (JSON polygons, committed): soccertrack-v2/<seq>.json from the dataset's
                        keypoints (scripts/pitch_from_keypoints.py); soccertrack-v2-hand/ = hand-marked (2 clips)
 configs/calib/         pitch calibrations (JSON: image<->metre points + lens), committed: soccertrack-v2/<seq>.json
@@ -109,6 +112,7 @@ scripts/               runnable entry points
   train_and_score.sh   (WSL) train_soccertrack.sh then score_detector.sh, as one background job
   setup_wsl_rocm.sh    (in WSL on gladiator) ROCm 7.2.1 + librocdxg + .venv with AMD's Linux torch + train extra
   pitch_from_keypoints.py  SoccerTrack raw/<seq>_keypoints.json (+ lens) -> configs/pitch/ and configs/calib/
+  coach_report.py      coach images + tracks.csv + README for one tracked run (Mac, seconds); --gt adds a label check
   render_radar.py      radar (top-down pitch) video from a run's tracks in metres, optionally next to the GT
   extract_appearance.py    appearance stage for cached eval folders (several clips in parallel; gladiator)
   job_runner.ps1       (on gladiator) runs one background job; logs + status.json; keeps the PC awake
@@ -354,7 +358,8 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   add `--weights <...>/rfdetr-medium-st2/checkpoint_best_total.pth --weights-tag st2
   --person-threshold 0.7`). Validation (M2 + M10): 50.0 → 62.7. **60 epochs (2026-12-04): no gain**
   (val mAP 0.745 → 0.749, but test HOTA 44.5 at its val-chosen threshold 0.8, which loses many
-  players on M9); the 30-epoch model stays the default. Remaining ID errors are mostly
+  players on M9); the 30-epoch model stays the default (owner, 2026-12-04). Choosing the threshold on only two
+  validation clips is fragile: revisit later. Remaining ID errors are mostly
   swaps between players really close together (often teammates): occlusion, not one player with
   two tracks.
   See `docs/eval-results.md`.
@@ -476,6 +481,9 @@ belong on the Windows/AMD PC.
     40.3 → 45.7. 60 epochs tried 2026-12-04: no test gain (44.5). Possible next: choose the
     person threshold on more clips (cross-validation over training matches), a ball class from
     another dataset, Veo footage.
+  - ✅ **First coach outputs** (2026-12-04, M7, Mac): team heatmaps, average shape, distance per
+    tracked player with reliability flags (`scripts/coach_report.py`, `outputs/coach/<clip>/`).
+    Teams are right for 97% of boxes; only 2 of 33 tracks are trustworthy per player (ID swaps).
   - ✅ **Tested on SoccerTrack v2** with an evaluation script (2026-11-30): "before training"
     baseline test HOTA 19.3 (see `docs/eval-results.md`).
   - ✅ **Windows/AMD PC set up as a remote GPU worker** (2026-11-30; see "Remote GPU worker").
