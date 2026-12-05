@@ -943,3 +943,62 @@ The owner was at the PC, and I worked in checkpoints.
 - **Next:** better ID keeping is what unlocks per-player numbers (e.g. jersey numbers, or a
   coach confirming identities, Phase 3). An "average shape" relative to the team's centre each
   moment would be less blurred by play moving end to end.
+
+## 2026-12-04 (evening): The ball: track it, score it against SoccerTrack's reference
+
+- **Goal:** the ball from the **pretrained** RF-DETR (our fine-tuned model is players only), at
+  most one per frame, tracked over time (smoothing, short gaps filled, impossible jumps
+  rejected). Score it against SoccerTrack's ball track: tune on val, score test once. Then draw
+  it in the M7 radar.
+- **Data:** I re-checked the dataset card: `ball/` is CC BY 4.0 like the rest. I downloaded only
+  the 8 half files for M2, M10, M7 and M9 (about 1 MB, revision v1.2). This ran on gladiator
+  because the access token lives there: about 1 minute, no GPU. The files are copied to the Mac
+  under `data/soccertrack-v2/ball/` (gitignored). `docs/attributions.md` is updated.
+- **Catch 1: the reference isn't measured.** The card says the ball track is reconstructed from
+  annotated events (passes, shots…) in straight constant-speed lines between them, and clamped
+  to the pitch in M9 and M10. So "found" means our ball is within 3 m of it (5 m also shown).
+  Read the scores as comparisons, not as perfect truth.
+- **Catch 2: which minutes?** The 4-minute clips' place in the 45-minute halves isn't
+  documented. `scripts/align_ball_reference.py` finds it using only the labels: at the right
+  offset, the reference ball is usually at a labelled player's feet.
+  - M2, M7 and M9 are the first 4 minutes of the first half (start 5–8 frames before the half
+    video). M10 starts 6 minutes in (frame 8,986).
+  - The match is clear: median distance 2.5–3.3 m, against 4.4–6.2 m anywhere else.
+  - Saved in `configs/ball-reference/soccertrack-v2.json`.
+- **Catch 3: a ball that never moves.** The pretrained model reports 15–23 "balls" per frame,
+  and its most confident one is a stationary object just off the near touchline in 76–97% of
+  frames. So the old rule (most confident ≥ 0.3) finds the ball (within 3 m) in only 0.8% (M2)
+  and 6.9% (M10) of frames.
+- **New ball track** (`ball.track_ball`, works in metres):
+  1. candidates ≥ 0.45 confidence, at most 3 m outside the lines;
+  2. drop "static" spots (a "ball" in the same 20-px cell in > 10% of a 60-s block's frames);
+  3. the most confident remaining candidate per frame;
+  4. link into pieces when reaching the next detection needs ≤ 40 m/s and the gap is ≤ 3 s;
+     drop pieces with < 10 detections;
+  5. fill gaps inside pieces in straight lines, and smooth over 5 frames.
+  The settings were tuned on val (M2 + M10) by F1@3m over 216 + 64 combinations, with the best
+  inside the searched range.
+- **Results** (found@3m = share of frames with our ball within 3 m of the reference):
+
+  | | Val F1@3m | Val found@3m | **Test F1@3m** | **Test found@3m** | Test found@5m |
+  |---|---|---|---|---|---|
+  | Old rule (most confident ≥ 0.3) | 3.8 | 3.8% | 4.8 | 3.7% | 8.5% |
+  | **Ball track** | 28.8 | 23.6% | **10.6** | **7.1%** | 14.4% |
+
+  - Test is much worse than val. M9 (the 3840×1504 camera) is the worst: we show a ball in only
+    23% of its frames, and only 22% of those are right.
+  - The detector is the limit: on val, a candidate ≥ 0.45 is within 3 m in only 9–11% of
+    frames. Gap filling about doubles that.
+- **Radar:** `outputs/coach/128057/radar-ball.mp4` (full 4 min). Ours is on the left with the
+  ball as a white dot (hollow = filled in) and a yellow trail; the labels and the reference ball
+  are on the right. The ball is shown in 44% of M7's frames (61% of those are filled in).
+- **Not done / next:**
+  - The pretrained model sees the ball (about 11 px wide in a 4096-px panorama) too rarely. A
+    ball class needs training data with real ball boxes: SoccerTrack's ball is only a
+    reconstruction, so it isn't good enough to train on.
+  - Choosing among *all* candidates using motion (not just the most confident) could recover
+    more of the 19–25% of frames where some candidate is near the ball.
+  - In production the ball needs a second detector pass (pretrained model) next to the
+    fine-tuned player model: about 2× detection time.
+- **PC:** the download (above), and the Windows setup script re-run after this commit (`uv.lock`
+  changed last session for matplotlib).

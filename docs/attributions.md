@@ -33,6 +33,11 @@ download, what we used it for, and what we changed.
   bounding-box ground truth (`frame,id,x,y,w,h,-1,-1,-1,-1`, 22 players incl. goalkeepers per
   frame, no ball, no referees). `mot/README.md` says the ground truth comes from the
   SoccerTrack Challenge 2025 organisers (MMSports 2025).
+- **Also used since 2026-12-04 (evaluation only): `ball/`** for the 2 validation and 2 test
+  matches (117093, 132877, 128057, 132831; 8 files, about 1 MB, revision v1.2), same CC BY 4.0
+  license, re-checked on the dataset card 2026-12-04. The card describes it as a reconstruction
+  anchored at annotated ball events and interpolated between them (clamped to the pitch in
+  132831 and 132877). We use it to score our ball track; we don't train on it.
 - **Use:** evaluation of our detector + tracker (Phase 1 "before training" baseline), and since
   2026-12-03 **training**: RF-DETR Medium was fine-tuned on tiles cut from the 6 training clips
   (117092, 118575, 118576, 118577, 118578, 128058), with the 2 validation clips (117093, 132877)

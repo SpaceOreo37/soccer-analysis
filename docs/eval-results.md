@@ -525,3 +525,39 @@ chosen on the validation clips (M2 + M10), then applied to M7 (test) once. Run:
   smoothing: 1 s 507 m, 2 s 472 m, 3 s 446 m. About ±10% from the method alone.
 - When a track really is one player, its distance matches that player's labelled distance
   within a few percent. The problem is tracks that mix players, not the metre conversion.
+
+## 2026-12-04: Ball track vs SoccerTrack's reference ball
+
+Reference: SoccerTrack v2 `ball/` (v1.2), a reconstruction anchored at annotated ball events and
+interpolated between them (not a per-frame measurement), aligned to the 4-minute clips by
+`scripts/align_ball_reference.py` (`configs/ball-reference/soccertrack-v2.json`). Detections:
+pretrained RF-DETR Medium, tiled (`rfdetr-medium-tiling-auto`). Settings chosen on val by
+F1@3m, then test scored once. Script: `scripts/evaluate_ball.py`; results in
+`outputs/eval/soccertrack-v2/ball/ball-tuned/`.
+
+Columns:
+- **shown:** frames where we show a ball.
+- **found@3m:** frames with our ball within 3 m of the reference.
+- **right@3m:** of the frames where we show a ball, how many are within 3 m.
+
+| Clip | Method | shown % | found@3m % | right@3m % | F1@3m | found@5m % |
+|---|---|---|---|---|---|---|
+| M2 (val) | most confident ≥ 0.3 | 100.0 | 0.8 | 0.8 | 0.8 | 2.4 |
+| M10 (val) | most confident ≥ 0.3 | 100.0 | 6.9 | 6.9 | 6.9 | 14.4 |
+| M2 (val) | ball track | 53.4 | 16.9 | 31.7 | 22.1 | 28.8 |
+| M10 (val) | ball track | 74.1 | 30.2 | 40.8 | 34.7 | 50.4 |
+| **Val combined** | **ball track** | 63.8 | 23.6 | 37.0 | **28.8** | 39.6 |
+| M7 (test) | most confident ≥ 0.3 | 84.1 | 3.5 | 4.1 | 3.8 | 8.6 |
+| M9 (test) | most confident ≥ 0.3 | 20.2 | 3.9 | 19.2 | 6.5 | 8.3 |
+| M7 (test) | ball track | 44.1 | 8.9 | 20.2 | 12.4 | 17.1 |
+| M9 (test) | ball track | 23.3 | 5.2 | 22.5 | 8.5 | 11.7 |
+| **Test combined** | most confident ≥ 0.3 | 52.1 | 3.7 | 7.1 | 4.8 | 8.5 |
+| **Test combined** | **ball track** | 33.7 | **7.1** | **21.0** | **10.6** | **14.4** |
+
+Chosen settings (`BallParams` defaults):
+- min_conf 0.45, pitch margin 3 m;
+- static spot: a "ball" in > 10% of a 60-s block's frames, in a 20-px cell;
+- max speed 40 m/s, max gap 75 frames, min 10 detections per piece, smoothing 5 frames.
+
+Ceiling on val: a non-static candidate ≥ 0.45 is within 3 m in 8.7% (M2) / 10.7% (M10) of
+frames, and any candidate ≥ 0.1 in 18.8% / 24.9%.

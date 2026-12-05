@@ -1,0 +1,30 @@
+{
+  "how": "scripts/align_ball_reference.py: clip frame f (0-based) = ball row f + start_frame (0-based row of the half's ball array); found by matching the reference ball to the clip's labelled players",
+  "dataset_revision": "v1.2",
+  "clips": {
+    "117093": {
+      "half": "1st",
+      "start_frame": -8,
+      "cost_m": 2.56,
+      "best_elsewhere_m": 6.22
+    },
+    "132877": {
+      "half": "1st",
+      "start_frame": 8986,
+      "cost_m": 2.51,
+      "best_elsewhere_m": 4.38
+    },
+    "128057": {
+      "half": "1st",
+      "start_frame": -8,
+      "cost_m": 2.88,
+      "best_elsewhere_m": 5.95
+    },
+    "132831": {
+      "half": "1st",
+      "start_frame": -5,
+      "cost_m": 3.33,
+      "best_elsewhere_m": 5.38
+    }
+  }
+}

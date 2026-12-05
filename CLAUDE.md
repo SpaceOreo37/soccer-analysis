@@ -83,7 +83,8 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   detect.py            stage 1: RF-DETR detection (person + sports ball)
   track.py             stage 2: ByteTrack (trackers) on saved person detections
   render.py            stage 3: annotated video from saved files; side_by_side()
-  ball.py              one ball per frame (most confident); smarter motion-based rule later
+  ball.py              ball: most confident per frame (video renderer); track_ball = static/pitch filters + linking
+                       (<= 40 m/s), gap filling (<= 3 s), smoothing, in metres (needs a calibration)
   evaluate.py          MOT export + HOTA/MOTA/IDF1 scoring (trackers.eval)
   tiling.py            automatic tiling of very wide frames (>= 2:1) before detection
   stats.py             label-free metrics (persons/frame, ball rate, track fragmentation, ID breaks)
@@ -97,6 +98,7 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   coach_plots.py       coach images (matplotlib): heatmaps.png, shape.png, distance.png
 configs/pitch/         pitch outlines (JSON polygons, committed): soccertrack-v2/<seq>.json from the dataset's
                        keypoints (scripts/pitch_from_keypoints.py); soccertrack-v2-hand/ = hand-marked (2 clips)
+configs/ball-reference/  where each SoccerTrack 4-min clip starts in its half (for the reference ball track)
 configs/calib/         pitch calibrations (JSON: image<->metre points + lens), committed: soccertrack-v2/<seq>.json
 baseline/              pyproject.toml + uv.lock for the separate YOLO baseline environment
 scripts/               runnable entry points
@@ -113,6 +115,8 @@ scripts/               runnable entry points
   setup_wsl_rocm.sh    (in WSL on gladiator) ROCm 7.2.1 + librocdxg + .venv with AMD's Linux torch + train extra
   pitch_from_keypoints.py  SoccerTrack raw/<seq>_keypoints.json (+ lens) -> configs/pitch/ and configs/calib/
   coach_report.py      coach images + tracks.csv + README for one tracked run (Mac, seconds); --gt adds a label check
+  evaluate_ball.py     score the ball track vs SoccerTrack's reference ball (val grid / test once); Mac, seconds
+  align_ball_reference.py  find each clip's start in its half from the labels (writes configs/ball-reference/)
   render_radar.py      radar (top-down pitch) video from a run's tracks in metres, optionally next to the GT
   extract_appearance.py    appearance stage for cached eval folders (several clips in parallel; gladiator)
   job_runner.ps1       (on gladiator) runs one background job; logs + status.json; keeps the PC awake
@@ -251,7 +255,13 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   `{"mode": "outline"}` = old filter). Fixes players getting a new ID after a throw-in/corner, and
   removes assistant referees. Test HOTA 39.9 → 40.3.
 - Only persons are tracked. **Ball: at most one per frame**, the most confident box at or above
-  the ball threshold (`ball.py`, `best_ball_per_frame`), used by rendering and stats. The raw
+  the ball threshold (`ball.py`, `best_ball_per_frame`), used by rendering and stats. **Ball
+  track (2026-12-04, `ball.track_ball`, needs a calibration):** the pretrained model's ball
+  candidates minus static spots (a spare ball off the touchline won 76–97% of frames) and
+  off-pitch ones, linked over time with a 40 m/s limit, gaps ≤ 3 s filled. Test (M7 + M9) vs
+  SoccerTrack's reconstructed reference ball: within 3 m in 7.1% of frames (old rule 3.7%),
+  F1@3m 10.6 (4.8); val 28.8. The detector is the limit (ball ≈ 11 px in a 4096 px panorama).
+  Radar: `render_radar.py --ball-det-dir <pretrained run>/<seq> --ball-ref <seq>`. The raw
   `detections.parquet` keeps every candidate. Later: pick the ball using where it was in
   previous frames (motion prediction / a ball tracker) instead of confidence alone.
 - The tracking stage first removes near-identical person boxes (class-agnostic NMS,
@@ -481,6 +491,8 @@ belong on the Windows/AMD PC.
     40.3 → 45.7. 60 epochs tried 2026-12-04: no test gain (44.5). Possible next: choose the
     person threshold on more clips (cross-validation over training matches), a ball class from
     another dataset, Veo footage.
+  - ✅ **Ball track** (2026-12-04): scored against SoccerTrack's reference ball (test F1@3m
+    4.8 → 10.6), drawn in the M7 radar. Next: a ball class trained on real ball boxes.
   - ✅ **First coach outputs** (2026-12-04, M7, Mac): team heatmaps, average shape, distance per
     tracked player with reliability flags (`scripts/coach_report.py`, `outputs/coach/<clip>/`).
     Teams are right for 97% of boxes; only 2 of 33 tracks are trustworthy per player (ID swaps).

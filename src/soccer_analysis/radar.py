@@ -95,9 +95,28 @@ def smooth_positions(df: pl.DataFrame, id_col: str = "track_id", window: int = S
     )
 
 
+def draw_ball(img: np.ndarray, pitch: Pitch, frame: int, ball: pl.DataFrame, trail: int = TRAIL_FRAMES) -> bool:
+    """Ball: white dot (hollow where the position was filled in, not detected) + a yellow trail."""
+    recent = ball.filter((pl.col("frame") > frame - trail) & (pl.col("frame") <= frame)).sort("frame")
+    if recent.is_empty():
+        return False
+    pts = pitch.to_px(recent.select("pitch_x", "pitch_y").to_numpy())
+    for k in range(1, len(pts)):
+        if recent["frame"][k] - recent["frame"][k - 1] == 1:
+            cv2.line(img, tuple(pts[k - 1]), tuple(pts[k]), (0, 220, 255), 2, cv2.LINE_AA)
+    if recent["frame"][-1] != frame:
+        return False
+    x, y = (int(v) for v in pts[-1])
+    filled = "source" in recent.columns and recent["source"][-1] == "filled"
+    cv2.circle(img, (x, y), 5, (0, 0, 0), -1, cv2.LINE_AA)
+    cv2.circle(img, (x, y), 4, (255, 255, 255), 1 if filled else -1, cv2.LINE_AA)
+    return True
+
+
 def draw_panel(pitch: Pitch, frame: int, df: pl.DataFrame, title: str, id_col: str = "track_id",
-               trail: int = TRAIL_FRAMES) -> np.ndarray:
-    """One radar frame: `df` has frame, <id_col>, pitch_x, pitch_y (only nearby frames needed)."""
+               trail: int = TRAIL_FRAMES, ball: pl.DataFrame | None = None) -> np.ndarray:
+    """One radar frame: `df` has frame, <id_col>, pitch_x, pitch_y (only nearby frames needed);
+    `ball` (optional) has frame, pitch_x, pitch_y[, source]."""
     img = pitch.image.copy()
     recent = df.filter((pl.col("frame") > frame - trail) & (pl.col("frame") <= frame))
     for (tid,), g in recent.sort("frame").group_by(id_col, maintain_order=True):
@@ -114,24 +133,30 @@ def draw_panel(pitch: Pitch, frame: int, df: pl.DataFrame, title: str, id_col: s
             cv2.putText(img, str(tid), (x + 8, y - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (20, 20, 20), 3, cv2.LINE_AA)
             cv2.putText(img, str(tid), (x + 8, y - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
     n = int((recent["frame"] == frame).sum())
+    ball_txt = ""
+    if ball is not None:
+        ball_txt = "  |  ball: " + ("yes" if draw_ball(img, pitch, frame, ball, trail) else "not found")
     cv2.rectangle(img, (0, 0), (img.shape[1], 26), (25, 25, 25), -1)
-    cv2.putText(img, f"{title}  |  {n} on screen", (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1,
+    cv2.putText(img, f"{title}  |  {n} on screen{ball_txt}", (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1,
                 cv2.LINE_AA)
     return img
 
 
 def render_radar(panels: Sequence[tuple[str, pl.DataFrame, str]], out: Path, fps: float, start: int, end: int,
-                 px_per_m: float = PX_PER_M, header: str = "") -> Path:
+                 px_per_m: float = PX_PER_M, header: str = "",
+                 balls: Sequence[pl.DataFrame | None] | None = None) -> Path:
     """Write a radar video for frames [start, end). `panels`: (title, positions, id column), drawn
-    side by side; positions need frame, <id column>, pitch_x, pitch_y in metres."""
+    side by side; positions need frame, <id column>, pitch_x, pitch_y in metres. `balls`: one ball
+    table (frame, pitch_x, pitch_y[, source]) or None per panel."""
     pitch = Pitch(px_per_m)
+    balls = list(balls) if balls is not None else [None] * len(panels)
     data = [(t, smooth_positions(df.filter((pl.col("frame") >= start - TRAIL_FRAMES) & (pl.col("frame") < end)),
                                  id_col), id_col) for t, df, id_col in panels]
     w, h = pitch.size
     bar = 30
     with H264Writer(out, w * len(panels), h + bar, fps) as writer:
         for frame in range(start, end):
-            imgs = [draw_panel(pitch, frame, df, t, id_col) for t, df, id_col in data]
+            imgs = [draw_panel(pitch, frame, df, t, id_col, ball=b) for (t, df, id_col), b in zip(data, balls)]
             canvas = np.hstack(imgs)
             top = np.full((bar, canvas.shape[1], 3), 15, dtype=np.uint8)
             secs = frame / fps
