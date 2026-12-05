@@ -1002,3 +1002,25 @@ The owner was at the PC, and I worked in checkpoints.
     fine-tuned player model: about 2× detection time.
 - **PC:** the download (above), and the Windows setup script re-run after this commit (`uv.lock`
   changed last session for matplotlib).
+
+## 2026-12-04 (late): Ball work paused on panoramas; ball dataset research
+
+- **Decision (owner, 2026-12-04): ball work on panoramas is paused until we have follow-cam
+  (Veo) footage.** On the earlier 20-second broadcast clip (`2e57b9_0_20s`, 1080p, 2026-11-30
+  benchmark), the pretrained RF-DETR reported a ball (≥ 0.3) in **67% (Medium) / 75% (Large)**
+  of frames.
+  - Not verified: that clip has no ball labels.
+  - At 0.3, Medium also had a second, false ball in 9.2% of frames.
+  On SoccerTrack's panoramas the ball is about 11 px wide and found within 3 m in only 7% of
+  test frames (see above). The ball track code (`ball.track_ball`, scoring, radar) stays in
+  place for later.
+- **Ball dataset research** (no downloads): `docs/ball-datasets.md`.
+  - **Nothing is clearly usable yet.**
+  - Two CC BY 4.0 candidates need their footage source checked: PBDet-Soccer (Zenodo) and
+    martinjolif/football-ball-detection (Hugging Face, broadcast-like).
+  - Many "CC BY 4.0" Roboflow sets are frames from Bundesliga TV broadcasts (the Kaggle DFL
+    videos), so they're unclear.
+  - Out: SoccerNet (NDA), SoccerSum (NC-ND), SoccerDB (NC-SA), OpenSportsBall (custom
+    terms), Dryad (NC-ND), infactory-ai (NC).
+  - Panoramic sets (SoccerTrack v1, TeamTrack) have no clear dataset license.
+  - Cleanest long-term option: label the ball on our own Veo footage, with consent.

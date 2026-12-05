@@ -130,7 +130,7 @@ scripts/               runnable entry points
                        save H.264 video + timings
   trim_clip.sh         cut a short clip with ffmpeg (frame-accurate re-encode)
 docs/                  devlog.md, licensing.md, attributions.md (CC BY data credits), eval-results.md,
-                       pitch-keypoints.md (research: AGPL-free pitch landmarks)
+                       pitch-keypoints.md (research: AGPL-free pitch landmarks), ball-datasets.md (research)
 data/                  local inputs (gitignored), e.g. data/clips/2e57b9_0_20s.mp4, 2e57b9_0_4s.mp4
 outputs/               pipeline outputs (gitignored): timings.jsonl (Phase 0 baseline),
                        runs/<clip>/<run-name>/ (our stage files), runs/<clip>/comparison.md
@@ -492,7 +492,9 @@ belong on the Windows/AMD PC.
     person threshold on more clips (cross-validation over training matches), a ball class from
     another dataset, Veo footage.
   - ✅ **Ball track** (2026-12-04): scored against SoccerTrack's reference ball (test F1@3m
-    4.8 → 10.6), drawn in the M7 radar. Next: a ball class trained on real ball boxes.
+    4.8 → 10.6), drawn in the M7 radar. **Paused on panoramas until we have follow-cam (Veo)
+    footage** (owner, 2026-12-04). Ball datasets researched in `docs/ball-datasets.md`: none
+    clearly usable yet; ask the owner before using any.
   - ✅ **First coach outputs** (2026-12-04, M7, Mac): team heatmaps, average shape, distance per
     tracked player with reliability flags (`scripts/coach_report.py`, `outputs/coach/<clip>/`).
     Teams are right for 97% of boxes; only 2 of 33 tracks are trustworthy per player (ID swaps).
