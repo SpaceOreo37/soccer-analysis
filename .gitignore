@@ -286,3 +286,7 @@ datasets/
 
 # macOS
 .DS_Store
+
+# Machine-specific / personal settings (see configs/local.example.toml); also refused by the pre-commit hook
+configs/local.toml
+CLAUDE.local.md

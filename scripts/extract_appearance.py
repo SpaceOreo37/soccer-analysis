@@ -4,7 +4,7 @@ For each clip: reads <run-dir>/<seq>/detect.json + detections.parquet and the vi
 <gt-dir>/clips/<seq>.mp4, writes <run-dir>/<seq>/appearance.parquet + appearance.json
 (see src/soccer_analysis/appearance.py). CPU only; several clips run in parallel.
 
-On gladiator, as a background job from the Mac:
+On the GPU worker, as a background job from the Mac:
     uv run python scripts/remote_job.py start appearance \\
         --fetch "outputs/eval/soccertrack-v2/rfdetr-medium-tiling-auto/*/appearance.*" -- \\
         scripts/extract_appearance.py --gt-dir data/soccertrack-v2/mot \\

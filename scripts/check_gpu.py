@@ -1,4 +1,4 @@
-"""Print PyTorch / GPU info (quick health check, e.g. for gladiator background jobs).
+"""Print PyTorch / GPU info (quick health check, e.g. for remote worker background jobs).
 
     uv run python scripts/check_gpu.py                       # on the Mac
     uv run python scripts/remote_job.py start gpu-check -- scripts/check_gpu.py --sleep 60

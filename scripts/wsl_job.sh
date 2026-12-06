@@ -2,8 +2,10 @@
 # Runs one job inside the WSL training distro (started by scripts/remote_job.py start --wsl,
 # through scripts/job_runner.ps1 -> wsl.exe). Pulls the repo clone in WSL, sets the ROCm
 # environment, then runs the given .py with the WSL .venv or the given .sh with bash.
+# WIN_REPO (set by remote_job.py) = the Windows repo clone seen from WSL (/mnt/<drive>/...).
 set -eo pipefail
-REPO=/root/soccer-analysis
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+export WIN_REPO
 cd "$REPO"
 git pull -q --ff-only
 . /etc/profile.d/rocm-wsl.sh

@@ -1,4 +1,4 @@
-# Runs ONE background job on gladiator (the Windows GPU worker). Started by scripts/remote_job.py
+# Runs ONE background job on the Windows GPU worker. Started by scripts/remote_job.py
 # through WMI (Win32_Process.Create), so the job is NOT part of the SSH session and keeps running
 # if the Mac disconnects or sleeps.
 #

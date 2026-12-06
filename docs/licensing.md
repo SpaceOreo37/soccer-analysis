@@ -130,7 +130,7 @@ license decision is really one question: do we keep Ultralytics YOLO in the pipe
   receiving the combined app receives it under AGPL terms. In practice "MIT + Ultralytics"
   behaves like AGPL for the app as a whole.
 - The paid way out is an [Ultralytics Enterprise License](https://www.ultralytics.com/license),
-  meant for closed-source products. It's probably irrelevant for an open-source student project.
+  meant for closed-source products. It's probably irrelevant for a small open-source project.
 
 ## Options (as presented; Option B was chosen with Apache-2.0)
 
@@ -170,16 +170,16 @@ license decision is really one question: do we keep Ultralytics YOLO in the pipe
 ### Option D: Closed source + Ultralytics Enterprise License
 - Listed for completeness. It conflicts with your open-source goal and costs money.
 
-## Training environment on gladiator (WSL2), checked 2026-12-03
+## Training environment on the GPU PC (WSL2), checked 2026-12-03
 
-Built by `scripts/setup_wsl_rocm.sh` inside a WSL2 Ubuntu 24.04 distro ("rocm") on gladiator.
+Built by `scripts/setup_wsl_rocm.sh` inside a WSL2 Ubuntu 24.04 distro ("rocm") on the GPU PC.
 None of the machine-side pieces below goes into our repo, our lock file or anything we ship.
 
 - **Owner's decision (2026-12-03): librocdxg is allowed as machine-side GPU plumbing**, like
   the Windows GPU driver. It's AMD's bridge between Linux ROCm and the Windows driver
   (`rocdxg-roct` 1.2.2, sha256-pinned). It's MIT, except one bundled binary
   (`libthunk_proxy.a`) under an AMD proprietary license: free to redistribute in binary form,
-  but no reverse engineering. It's installed only on gladiator and never shipped.
+  but no reverse engineering. It's installed only on the GPU PC and never shipped.
 - **ROCm 7.2.1 runtime libraries** (AMD apt repo, installed with `--no-install-recommends`):
   - Most are MIT: HIP, MIOpen, rocBLAS, hipBLAS(Lt), hipFFT/rocFFT, hipRAND/rocRAND,
     hipSPARSE(Lt)/rocSPARSE, hipSOLVER, roctracer, rocm-smi-lib, rocm-core, libdrm-amdgpu.

@@ -10,10 +10,10 @@ set -euo pipefail
 NAME=${1:-rfdetr-medium-st2}
 EPOCHS=${2:-30}
 RESUME_FROM=${3:-}
-MOT=/root/st2-mot                       # -> /mnt/d/dev/soccer-analysis/data/soccertrack-v2/mot
+MOT=/root/st2-mot                       # -> $WIN_REPO/data/soccertrack-v2/mot (the Windows clone's data)
 DATA=data/soccertrack-v2/coco-tiles     # in WSL's own disk (fast reads during training)
 OUT=outputs/train/$NAME
-[ -e "$MOT" ] || ln -sfn /mnt/d/dev/soccer-analysis/data/soccertrack-v2/mot "$MOT"
+[ -e "$MOT" ] || ln -sfn "${WIN_REPO:?WIN_REPO not set: start this through remote_job.py --wsl}/data/soccertrack-v2/mot" "$MOT"
 if [ ! -f "$DATA/meta.json" ]; then
   rm -rf "$DATA"
   echo "== data prep $(date -Is)"

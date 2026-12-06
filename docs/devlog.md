@@ -324,11 +324,11 @@ See `docs/pitch-keypoints.md`.
 - **Summary style rule** added to CLAUDE.md: short, plain language, decisions first, about 8
   bullets max, technical details in the devlog.
 
-## 2026-11-30 (evening): Windows/AMD PC "gladiator" set up as a remote GPU worker
+## 2026-11-30 (evening): Windows/AMD PC set up as a remote GPU worker
 
 ### Setup
-- **SSH:** key-based login already worked (`~/.ssh/config` alias `gladiator` → `ranbi@<tailscale IP>`,
-  key `~/.ssh/id_ed25519`). Verified the Windows admin rule: `ranbi` is in Administrators, so
+- **SSH:** key-based login already worked (`~/.ssh/config` alias for the PC → `<user>@<Tailscale IP>`,
+  key `~/.ssh/id_ed25519`). Verified the Windows admin rule: the SSH user is in Administrators, so
   the key lives in `C:\ProgramData\ssh\administrators_authorized_keys`. Its ACL is
   SYSTEM + Administrators only, which OpenSSH requires. Remote shell: cmd.exe.
 - **Inventory:**
@@ -337,7 +337,7 @@ See `docs/pitch-keypoints.md`.
   - 31 GB RAM; free space C: 79 GB, D: 473 GB, E: 638 GB.
   - git 2.48 and ffmpeg present; Python 3.11/3.13 but no 3.12; no uv; long paths off.
 - **Installed:** uv 0.13.10 (winget, user scope), Python 3.12.16 (uv-managed). Repo cloned to
-  `D:\dev\soccer-analysis` (short path because long paths are off; D: has the space).
+  `<repo>` (a short path because long paths are off, on the drive with the space).
 - **AMD PyTorch:** AMD's docs (Radeon/Ryzen, Windows) list **ROCm 7.2.1 + PyTorch 2.9.1, Python
   3.12 only**, RX 7900 XTX (gfx1100) supported, and say "the 26.2.2 graphics driver must be
   installed". `repo.radeon.com/rocm/windows/` has nothing newer than 7.2.1. The PC's newer
@@ -357,7 +357,7 @@ See `docs/pitch-keypoints.md`.
 - **`scripts/remote_run.py`** (Mac side): warns about unpushed code, `git pull --ff-only` on the
   PC (stops if `uv.lock`/`pyproject.toml` changed), copies the video if missing, runs
   `run_pipeline.py --device cuda`, copies the run folder back as
-  `outputs/runs/<clip>/rfdetr-<size>-gladiator/`.
+  `outputs/runs/<clip>/rfdetr-<size>-<worker>/`.
 - Added `.gitattributes` so `*.sh` and `.githooks/*` keep LF line endings on Windows.
 
 ### Benchmark: same 20 s clip (500 frames, 1080p), detection fps, sustained
@@ -372,7 +372,7 @@ See `docs/pitch-keypoints.md`.
   at 0.3 within 0.6 points, unique IDs within 1. The PC runs used the new 0.3 ball threshold;
   the Mac runs were recorded at 0.5 (the "at ≥0.3" column compares like with like).
 - One-time setup on the first run of each size: 37 s (Nano), 18 s (Large), mostly the weights
-  download (to `C:\Users\ranbi\.roboflow\models`). Medium (already downloaded by the smoke
+  download (to `%USERPROFILE%\.roboflow\models`). Medium (already downloaded by the smoke
   test) set up in 2.5 s.
 - Tracking 0.7 s and rendering ~4 s per 500 frames on the PC.
 - **Full-match estimate** (90 min = 135,000 frames), detection only, batch size 1, no
@@ -407,7 +407,7 @@ See `docs/pitch-keypoints.md`.
   "frames with 2+ ball candidates, before top-1 rule", a diagnostic of raw detector output.
   Medium at 0.3: 9.2%; YOLO at 0.25: 3.6%.
 - Re-rendered all 7 runs (CPU only, ~8 s each). New side-by-side with the current defaults:
-  `outputs/runs/2e57b9_0_20s/side_by_side_yolo-baseline_vs_rfdetr-medium-gladiator.mp4`.
+  `outputs/runs/2e57b9_0_20s/side_by_side_yolo-baseline_vs_rfdetr-medium-<worker>.mp4`.
 - Example, frame 148: two candidates (0.51 and 0.42), only the 0.51 one is drawn. From one
   frame you can't tell which is the real ball.
 - **Smarter fix for later:** use **where the ball was in previous frames**. Predict its next
@@ -418,13 +418,13 @@ See `docs/pitch-keypoints.md`.
 ## 2026-11-30 (night): First accuracy numbers on labelled data (SoccerTrack v2)
 
 ### Data
-- The owner created a **read-only** Hugging Face token and entered it on gladiator themselves
+- The owner created a **read-only** Hugging Face token and entered it on the GPU PC themselves
   (`hf auth login` over `ssh -t`). It's stored only on the PC; we only checked `hf auth whoami`.
 - Read the dataset card + `mot/README.md` first and recorded the terms in
   `docs/attributions.md` **before** downloading the data: CC BY 4.0, pseudonymised, cite the
   paper.
 - Downloaded only `mot/` (21 files, 3.59 GB, ~7 min) to
-  `D:\dev\soccer-analysis\data\soccertrack-v2\mot\`.
+  `<repo>\data\soccertrack-v2\mot\`.
 - **What's labelled:**
   - 10 four-minute clips (≈6,000 frames, 4096×1080, 25 fps) from a **fixed panoramic camera**
     (not follow-cam).
@@ -448,7 +448,7 @@ See `docs/pitch-keypoints.md`.
   - on SoccerTrack, frame base 0 scored higher than 1 (HOTA 50.2 vs 48.4 on 300 frames),
     matching the README.
 
-### Baseline "before training" (RF-DETR Medium + ByteTrack, on gladiator)
+### Baseline "before training" (RF-DETR Medium + ByteTrack, on the GPU PC)
 
 | Split | HOTA | DetA | AssA | MOTA | IDF1 | ID switches |
 |---|---|---|---|---|---|---|
@@ -499,10 +499,10 @@ See `docs/pitch-keypoints.md`.
 - Mac check: forced tiling on the 16:9 clip (2 tiles) found 22.8 persons/frame vs 17.6 untiled
   (YOLO: 23.1), at 7.3 vs 12.6 fps. Worth trying on real Veo footage later.
 
-### Background jobs on gladiator (`scripts/remote_job.py` + `scripts/job_runner.ps1`)
+### Background jobs on the GPU PC (`scripts/remote_job.py` + `scripts/job_runner.ps1`)
 - Windows OpenSSH kills everything started inside an SSH session when it closes. `start` instead
   launches the runner through **WMI (`Win32_Process.Create`)**, so the job is outside the
-  session, runs as `ranbi`, and writes `outputs/jobs/<name>/{job.json, status.json, stdout.log,
+  session, runs as the logged-in user, and writes `outputs/jobs/<name>/{job.json, status.json, stdout.log,
   stderr.log}` on the PC.
 - `status` shows state, times, exit code and the log tail, and flags "stopped unexpectedly" if
   the process vanished. `fetch` copies logs plus results (automatic for `evaluate_mot.py` and
@@ -582,7 +582,7 @@ See `docs/pitch-keypoints.md`.
 ## 2026-12-01 (late): Pitch outlines from keypoints + fewer ID switches
 
 ### Pitch outlines from SoccerTrack's annotated keypoints
-- Listed `raw/` on Hugging Face (from gladiator, which has the read-only login). Per clip it has
+- Listed `raw/` on Hugging Face (from the GPU PC, which has the read-only login). Per clip it has
   small calibration files plus big ones (44 MB distortion maps, 318 MB tracker XML). Downloaded
   only `*_keypoints.json`, `*_homography.npy`, `*_camera_intrinsics.npz`, `*_padding_info.csv`:
   **160 KB for all 10 clips**. Didn't load the `.npz` (it needs pickle, which can run code;
@@ -612,7 +612,7 @@ See `docs/pitch-keypoints.md`.
   73.5. Both clips improve (M7 35.7 → 39.6, M9 31.5 → 32.5).
 - Still ~80/164 IDs for 22 players. Diagnosis (validation): ~2/3 of ID changes are swaps, 1/3
   breaks. Next step for swaps: appearance features (team colour histograms, or a permissively
-  licensed re-ID model), computed on gladiator where the videos are.
+  licensed re-ID model), computed on the GPU PC where the videos are.
 
 ## 2026-12-01 (night): New default tracker + shirt-colour matching (in progress)
 
@@ -629,7 +629,7 @@ See `docs/pitch-keypoints.md`.
   vs after a frame differs by > 0.35 (a swap), and only join tracks whose end/start colours are
   within 0.30. 97% of track boxes find their colour (matched on frame + exact box). Thresholds
   are first guesses: to be tuned on the 8 non-test clips.
-- gladiator job (owner OK'd): all 10 clips in **4 min 20 s** (estimate was 3–10 min), 4 clips in
+- GPU PC job (owner OK'd): all 10 clips in **4 min 20 s** (estimate was 3–10 min), 4 clips in
   parallel at 45–99 fps each; 61 MB of histograms copied to the Mac.
 - **Tuning on the 8 non-test clips** (base 38.9): the first-guess thresholds made it *worse*
   (36.9): the colour gate (0.30) was too strict, refusing true joins (the same shirt looks
@@ -758,9 +758,9 @@ See `docs/pitch-keypoints.md`.
   track IDs M7 47 → 38, M9 71 → 56. Labelled players outside the lines that we track: M7 33% →
   60%, M9 14% → 45%. Both test clips improved.
 - Re-rendered the M7 radar (`...-pitchm-.../128057/radar.mp4`): 23 on screen (22 + referee).
-  Mac only; gladiator not touched.
+  Mac only; the GPU PC not touched.
 
-## 2026-12-03: Fine-tuned RF-DETR on SoccerTrack (WSL2 on gladiator): test HOTA 40.3 → 45.7
+## 2026-12-03: Fine-tuned RF-DETR on SoccerTrack (WSL2 on the GPU PC): test HOTA 40.3 → 45.7
 
 The owner was at the PC, and I worked in checkpoints.
 
@@ -824,9 +824,9 @@ The owner was at the PC, and I worked in checkpoints.
 - The fine-tuned model detects players only (no ball, no referees). Agreed: use the
   pretrained model for the ball later.
 - Weights: in WSL (`/root/soccer-analysis/outputs/train/rfdetr-medium-st2/`), with a copy at
-  `D:\dev\soccer-analysis\outputs\train\rfdetr-medium-st2\`. Never committed. They're trained
+  `<repo>\outputs\train\rfdetr-medium-st2\`. Never committed. They're trained
   on CC BY data, so `docs/attributions.md` ships with them.
-- I also refreshed gladiator's Windows environment for the new lock (typer 0.29.2 → 0.25.1,
+- I also refreshed the GPU PC's Windows environment for the new lock (typer 0.29.2 → 0.25.1,
   pulled in by the train extra's version limits).
 
 ## 2026-12-03 (evening): Project moved to ~/Coding-Projects
@@ -844,14 +844,14 @@ The owner was at the PC, and I worked in checkpoints.
 - **No tracked file had an old path**, including scripts and CLAUDE.md. Scripts find the repo
   from their own location (`REPO_ROOT`). Old run folders under `outputs/` still mention the old
   path in their JSON manifests, but only as a record; no code reads those paths back.
-- **gladiator:** `remote_job.py` list / status / fetch / start all work from the new location,
+- **GPU PC:** `remote_job.py` list / status / fetch / start all work from the new location,
   and a test job (`check_gpu.py`) passed on the RX 7900 XTX. No training job was running; the
   WSL distro and the trained weights were not touched.
 
 ## 2026-12-04: Longer fine-tune (60 epochs): no test gain, 30-epoch model stays the best
 
-- **What ran:** one background job on gladiator (`train-e60`, WSL), started 07:05 PC time,
-  done 09:44. It ran without the Mac (the owner was at school, where Tailscale mostly can't
+- **What ran:** one background job on the GPU PC (`train-e60`, WSL), started 07:05 PC time,
+  done 09:44. It ran without the Mac (the owner was away, on a network where Tailscale mostly can't
   connect).
   1. **Resume:** training continued from the 30-epoch run's `last.ckpt` to epoch 60, in a new
      folder `outputs/train/rfdetr-medium-st2-e60` (the 30-epoch folder is untouched). Same
@@ -887,7 +887,7 @@ The owner was at the PC, and I worked in checkpoints.
     (128 MB), sha256 `3a22cb16…6fb546`.
   - `outputs/train/rfdetr-medium-st2-e60/checkpoint_best_total.pth`: epoch 53, 133,803,163
     bytes (128 MB), sha256 `5d98bd0c…283b64`. Next to it: `metrics.csv`, `score_summary.json`.
-  - The first automatic copy failed: scp timed out on school Wi-Fi. I copied the files again
+  - The first automatic copy failed: scp timed out on a restricted Wi-Fi network. I copied the files again
     once the connection worked.
 
 ## 2026-12-04 (afternoon): First coach-facing outputs (M7, Mac only)
@@ -896,8 +896,8 @@ The owner was at the PC, and I worked in checkpoints.
   M7 (128057): (1) a heatmap per team, (2) each team's average shape, (3) distance covered per
   tracked player, with a note on which numbers to distrust because of ID swaps.
 - **Where it ran:** on the Mac, in seconds, from saved files. I copied M7's (and, for choosing
-  settings, M2's and M10's) detection, shirt-colour and track files from WSL on gladiator, about
-  11 MB per clip. Re-tracking M7 on the Mac from the saved detections reproduced gladiator's
+  settings, M2's and M10's) detection, shirt-colour and track files from WSL on the GPU PC, about
+  11 MB per clip. Re-tracking M7 on the Mac from the saved detections reproduced the GPU PC's
   result exactly (HOTA 47.878, same 123,293 boxes; positions differ by < 0.0001 m).
 - **New code:**
   - `teams.py`: splits players into two teams by shirt colour, with no labels. It looks for the
@@ -908,7 +908,7 @@ The owner was at the PC, and I worked in checkpoints.
   - `scripts/coach_report.py`: runs everything for one clip.
   - `evaluate.match_to_gt`: pairs each of our boxes with a labelled player, for checking only.
   - matplotlib is now a declared dependency. It was already installed through supervision, so
-    the lock gets no new packages, but `uv.lock` changed. Before the next gladiator job, re-run
+    the lock gets no new packages, but `uv.lock` changed. Before the next GPU PC job, re-run
     the Windows setup script (remote_job will ask).
 - **Choices, made on the training/validation clips (not on M7):**
   - **Distance:** positions are smoothed over 1 s, then summed in 0.2 s steps. Without smoothing,
@@ -951,7 +951,7 @@ The owner was at the PC, and I worked in checkpoints.
   rejected). Score it against SoccerTrack's ball track: tune on val, score test once. Then draw
   it in the M7 radar.
 - **Data:** I re-checked the dataset card: `ball/` is CC BY 4.0 like the rest. I downloaded only
-  the 8 half files for M2, M10, M7 and M9 (about 1 MB, revision v1.2). This ran on gladiator
+  the 8 half files for M2, M10, M7 and M9 (about 1 MB, revision v1.2). This ran on the GPU PC
   because the access token lives there: about 1 minute, no GPU. The files are copied to the Mac
   under `data/soccertrack-v2/ball/` (gitignored). `docs/attributions.md` is updated.
 - **Catch 1: the reference isn't measured.** The card says the ball track is reconstructed from
@@ -1024,3 +1024,46 @@ The owner was at the PC, and I worked in checkpoints.
     terms), Dryad (NC-ND), infactory-ai (NC).
   - Panoramic sets (SoccerTrack v1, TeamTrack) have no clear dataset license.
   - Cleanest long-term option: label the ball on our own Veo footage, with consent.
+
+## 2026-12-06: Privacy + configurability audit (before the web app)
+
+**Audit (repo + all 55 commits of history), searched for tokens/keys, IPs, host and user names,
+home paths, emails:**
+- **No secrets anywhere:** no tokens, private keys or passwords, and no IP addresses (the
+  Tailscale address was always written as `<tailscale IP>`). The Hugging Face token was never in
+  the repo.
+- **Personal / machine-specific details found** (current files *and* history):
+  - the GPU PC's host name (~125 lines);
+  - its Windows user name (6 lines) and one home-folder path;
+  - its repo and WSL paths (~10);
+  - two remarks about where the owner was;
+  - one line saying the owner is a student.
+  - **Every commit's author email is the owner's personal address** (git metadata, already
+    public on GitHub).
+- **Now:** all of these are scrubbed from the current files; the hook's full scan
+  (`.githooks/pre-commit --all`) reports nothing in 92 tracked files. **History still contains
+  them:** rewriting it needs a force-push and the owner's OK (asked, not done).
+
+**Changes:**
+- **Local settings file:** `configs/local.toml` (gitignored) holds the real worker host alias,
+  repo path, devices and a `never_commit` word list; `configs/local.example.toml` is the
+  committed template with placeholders. `CLAUDE.local.md` (gitignored) holds personal context.
+  CLAUDE.md, scripts and docs now say "the GPU worker", `<worker>`, `<repo>`.
+- **Configurable backend** (`settings.py`, `jobs.py`, `job_runner.py`, `scripts/jobs.py`):
+  `[backend] mode = "local"` (default) or `"remote"`, one job interface for both. Local jobs run
+  detached with the same job folder layout as remote ones; `device = "auto"` picks cuda > mps >
+  cpu. `remote_job.py` / `remote_run.py` now read the worker from the settings file. WSL jobs get
+  the Windows repo path as `WIN_REPO` instead of a hard-coded `/mnt/d/...`.
+- **Pre-commit privacy check:** blocks the local files, `.env`/key files, and added lines with
+  tokens/keys, private/LAN/Tailscale IPs and `*.ts.net` names, home-folder paths, personal email
+  addresses, and the values from `configs/local.toml`. It prints only file:line, never the text.
+  Tested with planted values (all 5 kinds caught, plus both local files).
+
+**Tests:**
+- Local: a GPU check job ran detached and finished (Apple MPS); a failing job showed `failed`.
+- Remote: **the PC was unreachable today** (SSH timed out), so it wasn't tested live. Offline,
+  the new code builds *identical* launch scripts and job files to the old `remote_job.py` for an
+  eval, a WSL training and a GPU check job (except the intended `WIN_REPO`), and parses the
+  worker's status answers correctly. Live check to do next time the PC is on:
+  `uv run python scripts/remote_job.py start privacy-check --force -- scripts/check_gpu.py`,
+  then `status` / `fetch`.

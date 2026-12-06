@@ -18,7 +18,7 @@ Input:  <run_dir>/detect.json + detections.parquet, and the video.
 Output: <run_dir>/appearance.parquet: one row per described detection: frame, x1..y2 (exactly
         the detection's box, used to join with tracks), pixels (shirt pixels used), c00..c27.
 
-Needs the video frames, so it runs where the video is (gladiator for full matches). It's CPU
+Needs the video frames, so it runs where the video is (the GPU worker for full matches). It's CPU
 work: decoding + one colour conversion per frame. Our own code (Apache-2.0) + OpenCV.
 """
 

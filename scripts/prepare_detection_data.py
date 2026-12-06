@@ -17,7 +17,7 @@ Split (SoccerTrack v2 official benchmark split): train = M1 M3 M4 M5 M6 M8, vali
 (used to pick the best checkpoint), test = M7 M9 (128057, 132831): never used here; the script
 refuses them unless --allow-test is given.
 
-Example (on gladiator, in WSL):
+Example (on the GPU worker, in WSL):
     .venv/bin/python scripts/prepare_detection_data.py --every 25 --out data/soccertrack-v2/coco-tiles
 """
 

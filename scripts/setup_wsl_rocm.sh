@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Set up (or refresh) the TRAINING environment in WSL2 on gladiator (RX 7900 XTX), ROCm 7.2.1.
+# Set up (or refresh) the TRAINING environment in WSL2 on the GPU worker (RX 7900 XTX), ROCm 7.2.1.
 #
 # Run as root inside the WSL distro "rocm" (Ubuntu 24.04), from the repo clone in WSL:
 #   wsl -d rocm -u root -- bash -l /root/soccer-analysis/scripts/setup_wsl_rocm.sh
@@ -14,7 +14,7 @@
 #      (LGPL/GPL parts), which hipSOLVER only recommends.
 #   3. .venv: everything in uv.lock (incl. the `train` extra) EXCEPT PyPI's torch / torchvision /
 #      triton and their NVIDIA CUDA packages, plus AMD's ROCm 7.2.1 Linux wheels.
-# The Windows GPU driver is NOT changed (gladiator: Adrenalin 26.11.2; AMD lists 26.1.1/26.2.2).
+# The Windows GPU driver is NOT changed (worker: Adrenalin 26.11.2; AMD lists 26.1.1/26.2.2).
 # Don't run `uv sync` / `uv run` here (they would swap torch back to PyPI's CUDA build).
 set -euo pipefail
 

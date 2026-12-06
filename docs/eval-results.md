@@ -34,7 +34,7 @@ other six.
 ### 2026-11-30: baseline "before training": RF-DETR Medium (pretrained COCO) + ByteTrack
 
 Settings: RF-DETR Medium (576 px input), person threshold 0.5, ByteTrack (`trackers`,
-lost_track_buffer 30, activation 0.5), duplicate-box removal IoU 0.7. Run on gladiator
+lost_track_buffer 30, activation 0.5), duplicate-box removal IoU 0.7. Run on the GPU PC
 (RX 7900 XTX, ROCm 7.2.1) at **23.4 fps**: 59,842 frames in 43 min.
 
 | Split | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
@@ -65,7 +65,7 @@ the labels is 0 throughout the clip (no drift).
 ### 2026-11-30: + automatic tiling (test split only)
 
 Same model and tracker; very wide frames are now cut into 5 overlapping 1080×1080 tiles
-(`tiling.py`). Run as a background job on gladiator: 2 clips, 11,952 frames in 24 min
+(`tiling.py`). Run as a background job on the GPU PC: 2 clips, 11,952 frames in 24 min
 (**8.3 fps**).
 
 | Test (M7 + M9) | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN |
@@ -93,7 +93,7 @@ for most of the clip: 6 → 39 (of 44); players mostly lost: 3 → 0.
 
 ### 2026-12-01: + automatic tiling, all 10 clips
 
-Same settings as the tiled test run above. Background job on gladiator: the 8 new clips took
+Same settings as the tiled test run above. Background job on the GPU PC: the 8 new clips took
 1 h 51 min (~14 min per 4-min clip, **~7.1 fps**); the 2 test clips reused cached detections.
 
 | All 10 clips | HOTA | DetA | AssA | MOTA | IDF1 | ID switches | FP | FN | Mostly tracked | Mostly lost |
@@ -218,7 +218,7 @@ M9 HOTA 31.5 → 32.5, MOTA 55.5 → 63.5. Stitching made 43 (M7) and 80 (M9) jo
 ### 2026-12-01: + shirt colours (test split scored once)
 
 Shirt-colour histograms (`appearance.py`, 28 bins, grass removed) for every person box ≥ 0.5
-confidence; computed on gladiator for all 10 clips in 4 min 20 s (4 clips in parallel,
+confidence; computed on the GPU PC for all 10 clips in 4 min 20 s (4 clips in parallel,
 45–99 fps each). Used by the stitching step (`--colour`): **cut a track where its colour
 changes** (mean of the 10 described boxes before vs after > `split_dist`) and **only join tracks
 with similar colours** (≤ `link_dist`). Tuned on the 8 non-test clips (OC-SORT + stitching
@@ -440,12 +440,12 @@ the **6 official training clips**. Settings:
 - One class, "player" (goalkeepers included). Referees and the ball aren't labelled, so they
   count as background.
 - 576 px input, batch 8 × 2.
-- Trained on gladiator in WSL2 (ROCm 7.2.1): 105 min, 8.1 GB of GPU memory.
+- Trained on the GPU PC in WSL2 (ROCm 7.2.1): 105 min, 8.1 GB of GPU memory.
 
 The best checkpoint was picked by validation mAP on M2 + M10 (1,200 tiles): epoch 29,
 mAP50-95 0.745, mAP50 0.984. Everything else is the current best setup: tiling, pitch filter
 in metres per track, OC-SORT + stitching + colours + long gaps, gated tracker. Run folder
-`outputs/train/rfdetr-medium-st2` (weights stay on gladiator, never committed).
+`outputs/train/rfdetr-medium-st2` (weights stay on the GPU PC, never committed).
 
 The fine-tuned model's confidence scores are on a different scale, so the person threshold
 for tracking (`--person-threshold`) was re-chosen on the **validation clips** (M2 + M10):

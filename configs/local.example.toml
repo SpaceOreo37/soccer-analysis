@@ -1,0 +1,30 @@
+# Machine-specific settings: an EXAMPLE with placeholders (committed).
+#
+# Copy it to configs/local.toml (gitignored; the pre-commit hook refuses to commit it) and fill
+# in your own values. Without configs/local.toml everything runs locally.
+#   cp configs/local.example.toml configs/local.toml
+
+[backend]
+# Where processing jobs run (scripts/jobs.py, the web app):
+#   "local"  = this machine's GPU/CPU (default)
+#   "remote" = the SSH GPU worker below
+mode = "local"
+# Local PyTorch device: "auto" (cuda > mps > cpu), "cuda", "mps" or "cpu".
+device = "auto"
+
+[remote]
+# The remote GPU worker. Currently it must be a Windows PC set up with
+# scripts/setup_windows_rocm.ps1 (jobs run through cmd.exe / PowerShell + WMI).
+# Use an alias from ~/.ssh/config so the IP address, user and key stay in your SSH config.
+host = "my-gpu-pc"
+# user = "me"                         # optional: only if the alias doesn't set User
+repo = 'C:\path\to\soccer-analysis'  # the repo clone on the worker (single quotes: backslashes stay as typed)
+device = "cuda"                       # AMD ROCm builds of PyTorch also use "cuda"
+wsl_distro = "rocm"                   # WSL2 distro for training jobs (remote_job.py --wsl)
+wsl_repo = "/root/soccer-analysis"    # the repo clone inside that distro
+
+[privacy]
+# Extra words the pre-commit hook must never let into a commit (case-insensitive), e.g. your
+# real names, usernames, email address, PC names. The values of [remote] host / user / repo
+# are always blocked too.
+never_commit = []

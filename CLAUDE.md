@@ -16,11 +16,11 @@ Repo: https://github.com/SpaceOreo37/soccer-analysis (branch `main`).
 
 **Current phase: Phase 1 (in progress).** Our own RF-DETR + ByteTrack pipeline exists in
 `src/` and has been compared to the YOLO baseline (2026-11-30). The first fine-tuned detector
-(RF-DETR Medium on SoccerTrack, trained in WSL2 on gladiator) exists since 2026-12-03. See the
+(RF-DETR Medium on SoccerTrack, trained in WSL2 on the GPU worker) exists since 2026-12-03. See the
 roadmap below and `docs/devlog.md` for history.
 
 ## How to work with the owner
-- The owner is a high school student who wants to **learn**, not just get results. Briefly
+- The owner wants to **learn**, not just get results. Briefly
   explain what each step does and why, especially environments, git, and how the CV pipeline
   works.
 - If something fails, troubleshoot it yourself first. If truly stuck, explain the problem in
@@ -34,12 +34,20 @@ roadmap below and `docs/devlog.md` for history.
   instead of repeating it. (This is about the final summary; brief "what and why" explanations
   while working are still wanted.)
 
-## Machines
+## Machines and private settings
+**Machine-specific and personal values never go in git.** The real SSH host, repo path on the
+worker and devices are in **`configs/local.toml`** (gitignored; template
+`configs/local.example.toml`; loaded by `src/soccer_analysis/settings.py`). Personal context for
+Claude is in `CLAUDE.local.md` (gitignored). Below, `<worker>` = the worker's SSH host alias and
+`<repo>` = its repo path, both from `configs/local.toml`. The pre-commit hook blocks the local
+files, tokens/keys, private and Tailscale IPs, home-folder paths, personal emails and the values
+in `configs/local.toml` (`.githooks/pre-commit --all` audits every tracked file).
+
 | Machine | Role | PyTorch device | Notes |
 |---|---|---|---|
 | MacBook Air M2, 24 GB, **fanless** | Development | `mps` | Only process **short clips** (≤30 s). It slows down when it gets hot (thermal throttling). |
-| Windows PC **"gladiator"**, AMD RX 7900 XTX, 31 GB RAM | Remote GPU worker (full matches), controlled from the Mac over SSH | `cuda` (AMD's ROCm build of PyTorch uses the `cuda` API; device 0 = RX 7900 XTX) | Set up 2026-11-30. See "Remote GPU worker" below. |
-| gladiator, **WSL2 distro `rocm`** (Ubuntu 24.04) | **Training** (ROCm on Windows has no training support) | `cuda` | Set up 2026-12-03. See "Training in WSL2" below. |
+| Windows PC (**the GPU worker**), AMD RX 7900 XTX, 31 GB RAM | Remote GPU worker (full matches), controlled from the Mac over SSH | `cuda` (AMD's ROCm build of PyTorch uses the `cuda` API; device 0 = RX 7900 XTX) | Set up 2026-11-30. See "Remote GPU worker" below. |
+| GPU worker, **WSL2 distro `rocm`** (Ubuntu 24.04) | **Training** (ROCm on Windows has no training support) | `cuda` | Set up 2026-12-03. See "Training in WSL2" below. |
 
 Python is pinned to **3.12** (`.python-version`, `requires-python`) on both machines so they match.
 
@@ -68,7 +76,7 @@ only for re-running the YOLO comparison. You don't need to activate it:
   `src/` files that import it).
 - Never pip-install into either environment by hand. The lock files are the source of truth.
 - `uv run` / `uv sync` make `.venv` match `uv.lock` exactly and remove anything extra.
-- Windows/AMD: `uv.lock` resolves `torch` from PyPI (fine on the Mac). On gladiator,
+- Windows/AMD: `uv.lock` resolves `torch` from PyPI (fine on the Mac). On the GPU worker,
   `scripts/setup_windows_rocm.ps1` installs everything from the lock *except* torch/torchvision
   and then adds AMD's ROCm wheels. AMD's `rocm` package works out its dependencies on the
   target machine at install time, so it can't go into the shared lock. See "Remote GPU worker".
@@ -96,6 +104,10 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   teams.py             team split from shirt colours (no labels): per track and per box (3 s window); keepers
   coach.py             coach numbers: team heatmaps, distance per track (1 s smoothing), reliability flags
   coach_plots.py       coach images (matplotlib): heatmaps.png, shape.png, distance.png
+  settings.py          machine-specific settings from configs/local.toml (backend local|remote, device, [remote])
+  jobs.py              background jobs with one interface: LocalBackend (this machine) / RemoteBackend (SSH worker)
+  job_runner.py        runs one local background job (local twin of scripts/job_runner.ps1)
+configs/local.example.toml  template for configs/local.toml (gitignored: real host, paths, never_commit words)
 configs/pitch/         pitch outlines (JSON polygons, committed): soccertrack-v2/<seq>.json from the dataset's
                        keypoints (scripts/pitch_from_keypoints.py); soccertrack-v2-hand/ = hand-marked (2 clips)
 configs/ball-reference/  where each SoccerTrack 4-min clip starts in its half (for the reference ball track)
@@ -104,25 +116,26 @@ baseline/              pyproject.toml + uv.lock for the separate YOLO baseline e
 scripts/               runnable entry points
   run_pipeline.py      OUR pipeline on a video, stage by stage (main env)
   compare_runs.py      metrics table + side-by-side video from saved run folders (main env)
-  evaluate_mot.py      score the pipeline on MOT-labelled clips (SoccerTrack v2), on gladiator
-  remote_job.py        background jobs on gladiator: start / status / fetch / list (survive disconnects);
+  evaluate_mot.py      score the pipeline on MOT-labelled clips (SoccerTrack v2), on the GPU worker
+  jobs.py              background jobs on the configured backend (local default, or --backend remote)
+  remote_job.py        background jobs on the GPU worker: start / status / fetch / list (survive disconnects);
                        `start NAME --wsl -- <script>.py|.sh` runs it in the WSL training distro (wsl_job.sh)
   prepare_detection_data.py  SoccerTrack clips + GT -> COCO tiles for training (refuses the test clips)
   train_detector.py    fine-tune RF-DETR (resumable); train_soccertrack.sh = prep + train, re-runnable
                        (3rd arg RESUME_FROM = continue an earlier run in a new folder)
   score_detector.sh    (WSL) fine-tuned weights: val threshold sweep 0.3-0.8 -> pick -> test once -> copy to D:
   train_and_score.sh   (WSL) train_soccertrack.sh then score_detector.sh, as one background job
-  setup_wsl_rocm.sh    (in WSL on gladiator) ROCm 7.2.1 + librocdxg + .venv with AMD's Linux torch + train extra
+  setup_wsl_rocm.sh    (in WSL on the GPU worker) ROCm 7.2.1 + librocdxg + .venv with AMD's Linux torch + train extra
   pitch_from_keypoints.py  SoccerTrack raw/<seq>_keypoints.json (+ lens) -> configs/pitch/ and configs/calib/
   coach_report.py      coach images + tracks.csv + README for one tracked run (Mac, seconds); --gt adds a label check
   evaluate_ball.py     score the ball track vs SoccerTrack's reference ball (val grid / test once); Mac, seconds
   align_ball_reference.py  find each clip's start in its half from the labels (writes configs/ball-reference/)
   render_radar.py      radar (top-down pitch) video from a run's tracks in metres, optionally next to the GT
-  extract_appearance.py    appearance stage for cached eval folders (several clips in parallel; gladiator)
-  job_runner.ps1       (on gladiator) runs one background job; logs + status.json; keeps the PC awake
+  extract_appearance.py    appearance stage for cached eval folders (several clips in parallel; GPU worker)
+  job_runner.ps1       (on the GPU worker) runs one background job; logs + status.json; keeps the PC awake
   check_gpu.py         quick PyTorch/GPU health check (also a test job)
-  remote_run.py        run a short pipeline job on gladiator from the Mac (pull, copy video, run, copy back)
-  setup_windows_rocm.ps1  (on gladiator) build .venv from uv.lock + AMD ROCm torch wheels
+  remote_run.py        run a short pipeline job on the GPU worker from the Mac (pull, copy video, run, copy back)
+  setup_windows_rocm.ps1  (on the GPU worker) build .venv from uv.lock + AMD ROCm torch wheels
   export_yolo_detections.py  YOLO baseline detections -> our stage-file format (baseline env)
   _baseline_env.py     helper: re-launch a script in third_party/baseline-venv
   setup_baseline.sh    clone roboflow/sports (pinned), build third_party/baseline-venv, download models+videos
@@ -215,10 +228,10 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   names get `-pitch`, `-<tracker>`, `-stitch`, `-colour` suffixes; detections stay cached in the
   base folder `rfdetr-<size>-tiling-<mode>/` and are copied in.
 - **Shirt colours (default since 2026-12-01; `--no-colour` to turn off):** `appearance.py` (stage, needs the video; CPU, ~460 fps
-  on a 1080p clip on the Mac, 45–99 fps per SoccerTrack clip on gladiator) writes
+  on a 1080p clip on the Mac, 45–99 fps per SoccerTrack clip on the GPU worker) writes
   `appearance.parquet` (28-bin shirt-colour histogram per person box ≥ 0.5). run_pipeline and
   evaluate_mot run it automatically when it's missing; `scripts/extract_appearance.py` does it for eval folders (on
-  gladiator; all 10 SoccerTrack clips in ~4 min). Stitching then cuts tracks where the colour
+  the GPU worker; all 10 SoccerTrack clips in ~4 min). Stitching then cuts tracks where the colour
   changes (`SPLIT_DIST` 0.4) and only joins tracks with similar colours (`LINK_DIST` 0.6), tuned on
   the 8 non-test clips. Test HOTA 36.3 → 37.8.
 - **Long-gap re-joining (default since 2026-12-02):** a second stitching pass joins gaps of
@@ -278,21 +291,37 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
 - Benchmarks on the fanless Mac: use ≥300 frames, run detection for each model with a cool-down
   in between, and track/render afterwards (see devlog 2026-11-30).
 
-## Remote GPU worker: gladiator (Windows PC, RX 7900 XTX)
-- **Reach it:** `ssh gladiator` from the Mac (over Tailscale; alias in `~/.ssh/config`, user
-  `ranbi`, key `~/.ssh/id_ed25519`, no password). `ranbi` is an administrator, so Windows
+## Processing backends: local (default) or remote (2026-12-06)
+Where processing jobs run is a setting, not code: `[backend] mode` in `configs/local.toml`,
+`"local"` (default; this machine, `device = "auto"` = cuda > mps > cpu) or `"remote"` (the SSH
+GPU worker in `[remote]`). Both backends have one interface in `src/soccer_analysis/jobs.py`
+(`start / status / fetch / list`, `JobStatus`) and the same job folder
+`outputs/jobs/NAME/{job.json, status.json, stdout.log, stderr.log}`.
+```bash
+uv run python scripts/jobs.py start NAME -- scripts/run_pipeline.py --source data/clips/x.mp4   # configured backend
+uv run python scripts/jobs.py --backend remote start NAME -- scripts/check_gpu.py              # override
+uv run python scripts/jobs.py status NAME        # / fetch NAME / list
+```
+Local jobs run detached (`python -m soccer_analysis.job_runner`, own session, `caffeinate` on
+macOS), so they survive the terminal or web server exiting. `--device` is added for scripts that
+take it. `scripts/remote_job.py` stays the remote-only CLI (adds `--wsl`, `--no-pull`).
+`run_pipeline.py --device` now defaults to `auto`.
+
+## Remote GPU worker (Windows PC, RX 7900 XTX)
+- **Reach it:** `ssh <worker>` from the Mac (over Tailscale; the alias in `~/.ssh/config` holds
+  the address, user and key; no password). The SSH user is an administrator, so Windows
   OpenSSH reads the key from `C:\ProgramData\ssh\administrators_authorized_keys` (ACL:
   SYSTEM + Administrators only), not from the user's `.ssh` folder. The remote shell is
   **cmd.exe**.
-- **Repo:** `D:\dev\soccer-analysis` (clone of GitHub `main`, hooks enabled). Tools: git 2.48,
-  uv 0.13.10 (winget), Python 3.12.16 (uv-managed), ffmpeg (winget). Space: D: ~470 GB free.
-- **Environment:** `D:\dev\soccer-analysis\.venv` = everything in `uv.lock` except
+- **Repo:** `<repo>` (clone of GitHub `main`, hooks enabled). Tools: git 2.48,
+  uv 0.13.10 (winget), Python 3.12.16 (uv-managed), ffmpeg (winget). Space: ~470 GB free on that drive.
+- **Environment:** `<repo>\.venv` = everything in `uv.lock` except
   torch/torchvision, plus AMD's **ROCm 7.2.1** wheels (`torch 2.9.1+rocm7.2.1`,
   `torchvision 0.24.1+rocm7.2.1`, `rocm-sdk-*`). Built by `scripts\setup_windows_rocm.ps1`.
-  - **Never run `uv run` or plain `uv sync` on gladiator.** They would swap torch back to PyPI's
+  - **Never run `uv run` or plain `uv sync` on the GPU worker.** They would swap torch back to PyPI's
     (no AMD GPU). Use `.venv\Scripts\python.exe`, and re-run the setup script after
     `uv.lock` / `pyproject.toml` change (`remote_run.py` stops and says so):
-    `ssh gladiator "powershell -ExecutionPolicy Bypass -File D:\dev\soccer-analysis\scripts\setup_windows_rocm.ps1"`
+    `ssh <worker> "powershell -ExecutionPolicy Bypass -File <repo>\scripts\setup_windows_rocm.ps1"`
   - Driver: Adrenalin **26.11.2** works. AMD's docs ask for 26.2.2 for the 7.2.1 release; newer
     has been fine. Smart App Control is off (AMD says it can interfere with ROCm).
 - **Run a job from the Mac:**
@@ -303,7 +332,7 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   It warns if local code isn't pushed (the PC runs the GitHub version), runs
   `git pull --ff-only` there, copies the video if needed (videos aren't in git; it keeps the
   same path under `data/`), runs `run_pipeline.py --device cuda`, and copies the run folder back
-  to `outputs/runs/<clip>/rfdetr-<size>-gladiator/`.
+  to `outputs/runs/<clip>/rfdetr-<size>-remote/`.
 - **Long jobs: use background jobs** (survive disconnects / Mac sleep):
   ```bash
   uv run python scripts/remote_job.py start NAME -- scripts/<script>.py [args]   # returns at once
@@ -314,8 +343,8 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   `start` pulls, copies a `--source` video if needed, adds `--device cuda`, and launches
   `scripts/job_runner.ps1` via **WMI (Win32_Process.Create)**. Windows OpenSSH kills everything
   started inside an SSH session when it closes; WMI-started processes aren't part of the session.
-  The job runs as `ranbi` (same home, model weights, HF login), with GPU access verified.
-  Logs and `status.json` live in `D:\dev\soccer-analysis\outputs\jobs\NAME\`. The runner keeps
+  The job runs as the logged-in user (same home, model weights, HF login), with GPU access verified.
+  Logs and `status.json` live in `<repo>\outputs\jobs\NAME\`. The runner keeps
   Windows awake while a job runs (`SetThreadExecutionState`); the power plan's sleep is also
   "never". Options go *before* `--` (e.g. `start NAME --force -- ...` to replace a finished job).
   `remote_run.py` (synchronous, waits for the result) is only for short jobs.
@@ -328,23 +357,23 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   - For PowerShell, send scripts base64-encoded:
     `powershell -NoProfile -EncodedCommand <UTF-16LE base64>`, and set
     `$ProgressPreference='SilentlyContinue'` (otherwise CLIXML progress noise comes back).
-  - `scp` paths use forward slashes: `gladiator:D:/dev/soccer-analysis/...`.
+  - `scp` paths use forward slashes: `<worker>:C:/path/to/repo/...`.
   - Windows long paths are **off**: keep paths short.
   - Git for Windows converts to CRLF; `.gitattributes` keeps `*.sh` and `.githooks/*` LF.
-  - The uv cache is on C: and the repo on D:, so the setup script sets `UV_LINK_MODE=copy`.
+  - The uv cache and the repo are on different drives, so the setup script sets `UV_LINK_MODE=copy`.
 
 ## Evaluation against labelled data (SoccerTrack v2)
-- **Data (on gladiator only):** `D:\dev\soccer-analysis\data\soccertrack-v2\mot\`. 10 × 4-min
+- **Data (on the GPU worker only):** `<repo>\data\soccertrack-v2\mot\`. 10 × 4-min
   **panoramic** clips (25 fps; 8 at ~4096×1080, 117092 at 3840×1906, 132831/M9 at 3840×1504) + MOT ground truth (`frame,id,x,y,w,h,-1,...`,
   **0-based frames**, all 22 players incl. goalkeepers, **no ball, no referees**). CC BY 4.0:
   attribution in `docs/attributions.md`. The Hugging Face token is read-only and stored only on
-  gladiator (`hf auth login`); never ask the owner to paste it into chat.
+  the GPU worker (`hf auth login`); never ask the owner to paste it into chat.
 - **Run from the Mac as a background job** (default run name `rfdetr-medium-tiling-auto`):
   `uv run python scripts/remote_job.py start eval-all -- scripts/evaluate_mot.py --gt-dir data/soccertrack-v2/mot --frame-base 0 --tag all`
-  then `... status eval-all` / `... fetch eval-all`. Or on gladiator itself:
+  then `... status eval-all` / `... fetch eval-all`. Or on the worker itself:
   `.venv\Scripts\python.exe scripts\evaluate_mot.py --gt-dir data\soccertrack-v2\mot --device cuda --frame-base 0 --tag all`
   Calibration files (`raw/<seq>/*_keypoints.json` etc., small) are in `data/soccertrack-v2/raw/` on
-  gladiator and the Mac. Current best settings: add `--pitch-dir configs/pitch/soccertrack-v2
+  the GPU worker and the Mac. Current best settings: add `--pitch-dir configs/pitch/soccertrack-v2
   --calib-dir configs/calib/soccertrack-v2`. Official splits: `--sequences 128057,132831 --tag test` (M7+M9, **headline number**),
   `--sequences 117093,132877 --tag val` (M2+M10); the other six are training matches.
   Detections are cached per clip and per tiling mode (`--redetect` to redo); re-scoring takes about
@@ -378,11 +407,12 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
 - AMD's docs say ROCm 7.2.1 on Windows has **no ML training support**. Training runs in WSL2
   (next section).
 
-## Training in WSL2 on gladiator (set up 2026-12-03)
-- Distro `rocm` (Ubuntu 24.04, WSL2, stored at `D:\wsl\rocm`); the old "Ubuntu" distro is WSL1,
-  so don't use it. Shell in: `ssh gladiator 'wsl -d rocm -u root -- bash -l'`. The repo clone
+## Training in WSL2 on the GPU worker (set up 2026-12-03)
+- Distro `rocm` (Ubuntu 24.04, WSL2, stored on the worker's data drive); the old "Ubuntu" distro is WSL1,
+  so don't use it. Shell in: `ssh <worker> 'wsl -d rocm -u root -- bash -l'`. The repo clone
   lives at `/root/soccer-analysis` (WSL's own disk: fast); SoccerTrack data is read through
-  `/root/st2-mot` -> `/mnt/d/dev/soccer-analysis/data/soccertrack-v2/mot`.
+  `/root/st2-mot` -> `$WIN_REPO/data/soccertrack-v2/mot` (`WIN_REPO` = the Windows clone `<repo>` as
+  seen from WSL, `/mnt/<drive>/...`; `remote_job.py --wsl` passes it to `wsl_job.sh`).
 - Build or refresh: `wsl -d rocm -u root -- bash -l /root/soccer-analysis/scripts/setup_wsl_rocm.sh`
   (after `uv.lock` changes, git pull there first). **Never `uv sync` / `uv run` in WSL**: it would
   install PyPI's CUDA torch. The Windows GPU driver is **not** changed (26.11.2 works).
@@ -400,13 +430,13 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   - Details: `docs/licensing.md`.
 - Jobs: `uv run python scripts/remote_job.py start NAME --wsl --no-pull -- scripts/train_soccertrack.sh [NAME] [EPOCHS]`
   (also any `.py`, e.g. evaluate_mot with `--gt-dir /root/st2-mot`). Logs and status go to
-  `D:\dev\soccer-analysis\outputs\jobs\NAME\` as usual. Outputs stay in WSL; copy them to
-  `/mnt/d/...` to fetch. (`--no-pull` skips the Windows-side dependency check, which doesn't
+  `<repo>\outputs\jobs\NAME\` as usual. Outputs stay in WSL; copy them to
+  `$WIN_REPO/...` to fetch. (`--no-pull` skips the Windows-side dependency check, which doesn't
   apply to WSL jobs; `wsl_job.sh` pulls the WSL clone itself.)
 - Speed (RF-DETR Medium, 576 px, batch 8): 4.1 batches/s, 8 GB of GPU memory; 30 epochs on
   6,715 tiles took 105 min. Tiled detection in WSL: 7.5 fps.
 - Fine-tuned weights: `outputs/train/rfdetr-medium-st2/checkpoint_best_total.pth`, in WSL and
-  copied to `D:\dev\soccer-analysis\outputs\train\`. One class, "player": **no ball, no
+  copied to `<repo>\outputs\train\`. One class, "player": **no ball, no
   referees**, so keep the pretrained model for the ball (owner, 2026-12-03). Trained on CC BY
   data: `docs/attributions.md` ships with the weights.
 
@@ -487,7 +517,7 @@ belong on the Windows/AMD PC.
     20-second clip (table in the devlog). Defaults set: Medium, ball threshold 0.3. Pitch-keypoint options
     researched in `docs/pitch-keypoints.md` (nothing built).
     Possible next steps: filter out non-players (pitch mask / team classification), fine-tune RF-DETR on soccer classes.
-  - ✅ **Fine-tuned RF-DETR Medium on SoccerTrack** (2026-12-03, WSL2 on gladiator): test HOTA
+  - ✅ **Fine-tuned RF-DETR Medium on SoccerTrack** (2026-12-03, WSL2 on the GPU worker): test HOTA
     40.3 → 45.7. 60 epochs tried 2026-12-04: no test gain (44.5). Possible next: choose the
     person threshold on more clips (cross-validation over training matches), a ball class from
     another dataset, Veo footage.

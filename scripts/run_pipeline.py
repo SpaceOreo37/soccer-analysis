@@ -27,6 +27,7 @@ from pathlib import Path
 from soccer_analysis.detect import DEFAULT_SIZE, RFDETR_SIZES, run_detection
 from soccer_analysis.appearance import run_appearance
 from soccer_analysis.render import render_run
+from soccer_analysis.settings import resolve_device
 from soccer_analysis.stats import run_stats
 from soccer_analysis.track import DEFAULT_SPACE, DEFAULT_TRACKER, SPACES, TRACKERS, run_tracking
 
@@ -39,7 +40,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", type=Path, required=True, help="input video")
     parser.add_argument("--size", choices=sorted(RFDETR_SIZES), default=DEFAULT_SIZE, help=f"RF-DETR size (default {DEFAULT_SIZE})")
-    parser.add_argument("--device", default="mps", help="mps (Mac GPU), cuda (NVIDIA / AMD ROCm), or cpu")
+    parser.add_argument("--device", default="auto", help="auto (cuda > mps > cpu), mps (Mac GPU), cuda (NVIDIA / AMD ROCm), or cpu")
     parser.add_argument("--run-name", help="default: rfdetr-<size>")
     parser.add_argument("--weights", type=Path, help="fine-tuned RF-DETR checkpoint (persons only, no ball)")
     parser.add_argument("--stages", default=",".join(DEFAULT_STAGES), help=f"comma-separated subset of {STAGES}")
@@ -69,6 +70,7 @@ def main() -> None:
     parser.add_argument("--tiling", choices=["auto", "on", "off"], default="auto",
                         help="auto: tile very wide frames (>= 2:1, e.g. panoramas), not 16:9 video")
     args = parser.parse_args()
+    args.device = resolve_device(args.device)
 
     stages = [s.strip() for s in args.stages.split(",") if s.strip()]
     unknown = set(stages) - set(STAGES)

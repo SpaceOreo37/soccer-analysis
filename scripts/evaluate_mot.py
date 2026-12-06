@@ -14,7 +14,7 @@ Outputs: outputs/eval/<dataset>/<run-name>/
     tracker/<seq>.txt  our tracks in MOT format
     results-<tag>.json, results-<tag>.md, config-<tag>.json
 
-Run on the GPU worker (gladiator), from the repo root:
+Run on the GPU worker, from the repo root:
     .venv\\Scripts\\python.exe scripts\\evaluate_mot.py --gt-dir data\\soccertrack-v2\\mot --device cuda
 """
 

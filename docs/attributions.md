@@ -28,7 +28,7 @@ download, what we used it for, and what we changed.
   to be added) when publishing results."
 - **Access gate:** Hugging Face "auto" gate: access is granted automatically after the account
   agrees to share its contact information with the dataset authors. No extra license terms
-  are shown beyond CC BY 4.0. Downloaded with a read-only token stored only on gladiator.
+  are shown beyond CC BY 4.0. Downloaded with a read-only token stored only on the GPU PC.
 - **What we use:** the `mot/` folder only: 10 four-minute clips (mostly 4096x1080; two at 3840 wide, 25 fps) and their
   bounding-box ground truth (`frame,id,x,y,w,h,-1,-1,-1,-1`, 22 players incl. goalkeepers per
   frame, no ball, no referees). `mot/README.md` says the ground truth comes from the

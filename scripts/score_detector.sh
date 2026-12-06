@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Score a fine-tuned detector on SoccerTrack v2 the same way every time (in WSL on gladiator):
+# Score a fine-tuned detector on SoccerTrack v2 the same way every time (in WSL on the GPU worker):
 #   1. validation clips (M2 + M10): detect once, then try person thresholds 0.3-0.8 for tracking;
 #   2. pick the threshold with the best combined validation HOTA;
 #   3. score the test clips (M7 + M9) ONCE with that threshold.
 # Writes outputs/train/<NAME>/score_summary.json and copies results + the best checkpoint to
-# /mnt/d/dev/soccer-analysis/outputs/ (fetchable from the Mac).
+# $WIN_REPO/outputs/ = the Windows repo clone (fetchable with remote_job.py; WIN_REPO is set by wsl_job.sh).
 #   scripts/score_detector.sh NAME TAG      e.g. rfdetr-medium-st2-e60 st2e60
 set -euo pipefail
 NAME=$1; TAG=$2
@@ -45,7 +45,7 @@ summary = {"run": run, "threshold": float(best),
 Path(out).write_text(json.dumps(summary, indent=2))
 print(json.dumps(summary["test"]))
 PY
-D=/mnt/d/dev/soccer-analysis/outputs
+D=${WIN_REPO:?WIN_REPO not set: start this through remote_job.py --wsl}/outputs
 mkdir -p "$D/train/$NAME"
 cp outputs/train/$NAME/{checkpoint_best_total.pth,score_summary.json,train_run.json} "$D/train/$NAME/" 2>/dev/null || true
 cp outputs/train/$NAME/metrics.csv "$D/train/$NAME/" 2>/dev/null || true

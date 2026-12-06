@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Fine-tuning RF-DETR (training runs in WSL2 on gladiator: scripts/setup_wsl_rocm.sh).
+# Fine-tuning RF-DETR (training runs in WSL2 on the GPU worker: scripts/setup_wsl_rocm.sh).
 # Not installed by a plain `uv sync`; use `uv sync --extra train`. Licenses checked 2026-12-03:
 # 31 new packages, all MIT / Apache-2.0 / BSD / PSF (list in docs/licensing.md).
 train = ["rfdetr[train]"]

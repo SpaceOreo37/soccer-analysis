@@ -3,7 +3,14 @@
 #   1. Blocks videos, model weights, datasets, or any file > 20 MB.
 #   2. Blocks any file in src/ that imports ultralytics (AGPL-3.0). src/ must stay
 #      permissively licensed. YOLO is a learning baseline only (see docs/licensing.md).
+#   3. Privacy: blocks the local settings file (configs/local.toml), CLAUDE.local.md, .env and
+#      key files, and any ADDED line that looks like a token / private key, a private or
+#      Tailscale IP address, a home-folder path, a personal email address, or one of the real
+#      values in configs/local.toml ([remote] host/user/repo and [privacy] never_commit).
+#      Only the file and line number are printed, never the matching text.
+#      Audit every tracked file instead:  .githooks/pre-commit --all
 # Checks the STAGED content (what will actually be committed), not the working copy.
+# A false alarm can be overridden once with `git commit --no-verify` (check carefully first).
 MAX_BYTES=20000000
 BLOCKED='\.(pt|pth|ckpt|onnx|engine|safetensors|bin|tflite|mlmodel|pb|h5|keras|gguf|torchscript|mp4|mov|avi|mkv|webm|m4v|mts|zip|tar|tgz|gz|7z|rar|npy|npz|parquet|feather|hdf5|pkl)$'
 # import ultralytics / import os, ultralytics / import ultralytics.x as y
@@ -12,6 +19,78 @@ IMPORT_RE='^[[:space:]"]*import[[:space:]]+([A-Za-z0-9_.]+([[:space:]]+as[[:spac
 FROM_RE='^[[:space:]"]*from[[:space:]]+ultralytics([.[:space:]]|$)'
 # importlib.import_module("ultralytics") / __import__("ultralytics")  (.{0,2} = quote, or \" in notebooks)
 DYNAMIC_RE='(import_module|__import__)\([[:space:]]*.{0,2}ultralytics'
+
+# ---------------------------------------------------------------- privacy (3)
+TAB=$(printf '\t')
+TMP=$(mktemp -d 2>/dev/null || mktemp -d -t privacy)
+trap 'rm -rf "$TMP"' EXIT
+LINES="$TMP/lines"   # one record per line to check: file<TAB>line number<TAB>text
+if [ "$1" = "--all" ]; then
+  git grep -n -I -e '' | awk '{ f = $0; sub(/:.*/, "", f); r = $0; sub(/^[^:]*:/, "", r); l = r; sub(/:.*/, "", l);
+                               sub(/^[^:]*:/, "", r); print f "\t" l "\t" r }' > "$LINES"
+  FILES=$(git ls-files)
+else
+  git diff --cached -U0 --no-color --diff-filter=ACMR | awk '
+    /^\+\+\+ / { f = substr($0, 7); next }
+    /^@@ / { split($3, a, ","); n = substr(a[1], 2) + 0; next }
+    /^\+/ { print f "\t" n "\t" substr($0, 2); n++ }' > "$LINES"
+  FILES=$(git diff --cached --name-only --diff-filter=ACMR)
+fi
+grep -v "^\.githooks/pre-commit$TAB" "$LINES" > "$TMP/l2"; mv "$TMP/l2" "$LINES"   # this file's own patterns
+
+# Real values from the local settings file -> fixed strings to block (>= 4 characters).
+WORDS="$TMP/words"; : > "$WORDS"
+CONF=$(git rev-parse --show-toplevel)/configs/local.toml
+if [ -f "$CONF" ]; then
+  CONFQ="$TMP/conf"; tr "'" '"' < "$CONF" > "$CONFQ"   # TOML 'literal' strings -> "..." (simpler parsing)
+  sed -n -E 's/^[[:space:]]*(host|user|repo)[[:space:]]*=[[:space:]]*"([^"]*)".*/\2/p' "$CONFQ" >> "$WORDS"
+  grep -E '^[[:space:]]*never_commit[[:space:]]*=' "$CONFQ" | grep -oE '"[^"]+"' | tr -d '"' >> "$WORDS"
+  repo=$(sed -n -E 's/^[[:space:]]*repo[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/p' "$CONFQ" | head -1)
+  if [ -n "$repo" ]; then   # also D:/x/y and /mnt/d/x/y
+    fwd=$(printf '%s' "$repo" | tr '\\' '/'); echo "$fwd" >> "$WORDS"
+    case "$fwd" in ?:/*) echo "/mnt/$(printf '%s' "$fwd" | cut -c1 | tr 'A-Z' 'a-z')$(printf '%s' "$fwd" | cut -c3-)" >> "$WORDS";; esac
+  fi
+  awk 'length($0) >= 4' "$WORDS" > "$TMP/w2"; mv "$TMP/w2" "$WORDS"
+fi
+
+priv_fail=0
+check() {   # check "kind" <grep options and patterns...>
+  kind=$1; shift
+  m=$(grep "$@" "$LINES" | cut -f1,2 | tr "$TAB" ':')
+  if [ -n "$m" ]; then echo "BLOCKED ($kind):"; echo "$m" | sed 's/^/    /'; priv_fail=1; fi
+}
+check "private key or access token" -E \
+  -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' -e 'hf_[A-Za-z0-9]{30,}' -e 'gh[pousr]_[A-Za-z0-9]{30,}' \
+  -e 'github_pat_[A-Za-z0-9_]{20,}' -e '(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}' -e 'AKIA[0-9A-Z]{16}' -e 'xox[abprs]-[A-Za-z0-9-]{10,}' \
+  -e 'AIza[0-9A-Za-z_-]{35}' -e 'tskey-[A-Za-z0-9-]{10,}' \
+  -e '([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii]_?[Kk][Ee][Yy])["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"'][^"'"'"' ]{8,}["'"'"']'
+check "private / LAN / Tailscale IP address or host name" -E \
+  -e '(^|[^0-9.])10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}([^0-9.]|$)' \
+  -e '(^|[^0-9.])192\.168\.[0-9]{1,3}\.[0-9]{1,3}([^0-9.]|$)' \
+  -e '(^|[^0-9.])172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}([^0-9.]|$)' \
+  -e '(^|[^0-9.])100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}([^0-9.]|$)' \
+  -e '[A-Za-z0-9-]+\.ts\.net' -e '[Ff][Dd]7[Aa]:115[Cc]:[Aa]1[Ee]0:'
+check "home-folder path (contains a user name)" -E \
+  -e '/Users/[A-Za-z0-9._-]+' -e '[A-Za-z]:[\\/]+Users[\\/]+[A-Za-z0-9._-]+' -e '/home/[a-z][a-z0-9_-]*'
+check "personal email address" -E -i \
+  -e '[A-Za-z0-9._%+-]+@(gmail|googlemail|yahoo|outlook|hotmail|live|icloud|me|proton|protonmail|aol|gmx)\.[a-z.]+'
+if [ -s "$WORDS" ]; then
+  check "a real value from configs/local.toml (host, user, path or never_commit word)" -F -i -f "$WORDS"
+fi
+for f in $FILES; do
+  case "$f" in
+    configs/local.toml|*/local.toml|CLAUDE.local.md|.env|.env.*|*/.env|*.pem|*.key|*.p12|*.pfx|*id_rsa*|*id_ed25519*|*id_ecdsa*|*.netrc|*credentials.json|*.pypirc)
+      case "$f" in *.env.example) ;; *) echo "BLOCKED (local settings / key file): $f"; priv_fail=1;; esac;;
+  esac
+done
+if [ "$priv_fail" -ne 0 ]; then
+  echo "Personal or machine-specific details belong in configs/local.toml (gitignored), not git."
+  echo "See configs/local.example.toml. False alarm? Check carefully, then: git commit --no-verify"
+fi
+if [ "$1" = "--all" ]; then
+  [ "$priv_fail" -eq 0 ] && echo "Privacy audit: no findings in $(echo "$FILES" | wc -l | tr -d ' ') tracked files."
+  exit "$priv_fail"
+fi
 
 media_fail=0
 src_fail=0
@@ -39,7 +118,7 @@ if [ "$src_fail" -ne 0 ]; then
   echo "src/ may only use permissively licensed code (MIT/BSD/Apache-2.0). Use RF-DETR + trackers;"
   echo "YOLO stays in the baseline environment (scripts/run_baseline.py). See docs/licensing.md."
 fi
-if [ "$media_fail" -ne 0 ] || [ "$src_fail" -ne 0 ]; then
+if [ "$media_fail" -ne 0 ] || [ "$src_fail" -ne 0 ] || [ "$priv_fail" -ne 0 ]; then
   echo "Commit refused."
   exit 1
 fi

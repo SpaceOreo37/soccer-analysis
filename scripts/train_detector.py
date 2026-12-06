@@ -1,6 +1,6 @@
 """Fine-tune RF-DETR on a COCO-format dataset (e.g. from prepare_detection_data.py).
 
-Runs in the WSL2 training environment on gladiator (scripts/setup_wsl_rocm.sh), --device cuda.
+Runs in the WSL2 training environment on the GPU worker (scripts/setup_wsl_rocm.sh), --device cuda.
 Starts from the pretrained COCO weights of the chosen size (Apache-2.0 sizes only: nano, small,
 medium, large). RF-DETR evaluates on <dataset>/valid after each epoch and keeps:
     <out>/checkpoint_best_total.pth   best validation mAP (validation clips only, never test)
