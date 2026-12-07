@@ -1,7 +1,7 @@
 # soccer-analysis
 
 AI-powered soccer match analysis for amateur, youth, and high school teams. Coaches upload match
-video (mainly Veo follow-cam exports) and get back stats, a 2D radar of player positions, and,
+video (fixed stadium cameras or handheld recordings) and get back stats, a 2D radar of player positions, and,
 eventually, per-player coaching tips linked to video clips.
 
 **Status:** early development (Phase 0: setup and baseline pipeline). See [docs/devlog.md](docs/devlog.md).

@@ -7,8 +7,10 @@ and releasing weights. Our rules: CC0, CC BY 4.0 (with attribution), or permissi
 licenses. No NC, ND, SA, GPL/LGPL/AGPL, NDA-gated or "research only" terms, and no unknown
 licenses.
 
-**Footage type matters.** Our target is Veo follow-cam, which looks like TV broadcast: one
-camera that pans and zooms, so the ball is bigger. On the earlier 20 s broadcast clip the
+**Footage type matters.** (Updated 2026-12-06: the team doesn't use Veo; inputs will be fixed
+stadium cameras and handheld video.) Handheld video that follows play looks like TV broadcast:
+one camera that pans and zooms, so the ball is bigger. Fixed stadium cameras are closer to
+panoramas or wide views. On the earlier 20 s broadcast clip the
 pretrained model reported a ball in 67-75% of frames.
 
 ## Summary
@@ -38,9 +40,10 @@ pretrained model reported a ball in 67-75% of frames.
 - **Many "CC BY 4.0" Roboflow datasets** are frames from professional TV broadcasts (often the
   Kaggle DFL Bundesliga videos). The uploader's license label doesn't give rights to the
   footage itself. Treat these as unclear and ask the owner before using any.
-- **For Veo follow-cam,** the broadcast-like sets are the right look. The panoramic ones
+- **For handheld (following) video,** the broadcast-like sets are the right look; for fixed
+  stadium cameras, the wide/panoramic ones. The panoramic ones
   (SoccerTrack v1, TeamTrack, ISSIA) match SoccerTrack v2 but not our target product.
-- **Cleanest long-term option:** label the ball ourselves on Veo footage we have rights to
+- **Cleanest long-term option:** label the ball ourselves on the team's own footage we have rights to
   (with the team's and parents' consent, since players are minors). Our own labels have no
   license questions.
 

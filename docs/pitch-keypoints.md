@@ -1,5 +1,8 @@
 # Pitch keypoints without AGPL: options (research only, Phase 1)
 
+> **Note (2026-12-06):** the owner's team doesn't use Veo; inputs will be fixed stadium cameras
+> and handheld video. The Veo-specific parts below are kept for reference only.
+
 > Researched 2026-11-30. Nothing here is built yet. Licenses were checked from GitHub LICENSE
 > files (`gh api`), model cards, dataset pages and Veo's help centre. Re-check before using any
 > of them, because licenses and terms change.

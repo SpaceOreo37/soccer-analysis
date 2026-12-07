@@ -87,7 +87,7 @@ for most of the clip: 6 → 39 (of 44); players mostly lost: 3 → 0.
 
 **Next ideas:**
 - Keep only people inside the pitch area (a pitch polygon/mask; for the fixed SoccerTrack
-  camera one polygon per match, for Veo a per-frame homography in Phase 3).
+  camera one polygon per match, for moving cameras a per-frame homography in Phase 3).
 - Recognise referees (team/role classification).
 - Improve tracking (re-ID / longer track memory).
 

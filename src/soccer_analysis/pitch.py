@@ -7,8 +7,8 @@ coaches, spectators, kids in a practice area), which count as false positives.
 How:
 - The pitch outline is a polygon in image pixels that follows the outer white lines
   (touchlines + goal lines). For a **fixed camera** it's drawn once per camera setup and saved
-  as JSON (see `configs/pitch/`), like a one-time calibration. For a moving camera (Veo
-  follow-cam) the outline will come from per-frame pitch mapping in Phase 3 instead.
+  as JSON (see `configs/pitch/`), like a one-time calibration. For a moving camera (e.g. handheld
+  video) the outline will come from per-frame pitch mapping in Phase 3 instead.
 - A person's position is their **foot point**: the bottom-centre of the box.
 - A box is kept if the foot point is inside the polygon, or outside by at most
   `margin_frac` × box height (min `MIN_MARGIN_PX`). The margin is relative to the box height so

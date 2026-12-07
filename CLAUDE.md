@@ -2,15 +2,18 @@
 
 ## What this project is
 An open-source, AI-powered soccer match analysis web app for **amateur, youth, and high school
-teams**. Coaches upload match video, mainly **Veo follow-cam MP4 exports** (a single camera that
-pans and zooms like a TV broadcast, so the visible part of the pitch changes every frame), and
-get back:
+teams**. Coaches upload match video and get back the results below. **Inputs (owner, 2026-12-06): fixed
+stadium cameras and handheld / student-filmed video. Don't assume Veo** (the owner's team doesn't
+use it). A moving camera changes the visible part of the pitch every frame; a fixed one doesn't.
+Results:
 - match stats,
 - a 2D radar/minimap of player positions,
 - eventually per-player coaching tips, each linked to the video clips that support it.
 
 Long-term stack: Python computer-vision pipeline → job queue → worker on the owner's own GPU
-machine → Next.js frontend on Vercel.
+machine → web frontend. **Now (2026-12-06): a private, local-only web app** (FastAPI + plain
+HTML/JS, no npm: Next.js fails our license rules, see `docs/licensing.md`; owner chose
+Python-only for now). No public deployment, no cloud.
 
 Repo: https://github.com/SpaceOreo37/soccer-analysis (branch `main`).
 
@@ -107,6 +110,7 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   settings.py          machine-specific settings from configs/local.toml (backend local|remote, device, [remote])
   jobs.py              background jobs with one interface: LocalBackend (this machine) / RemoteBackend (SSH worker)
   job_runner.py        runs one local background job (local twin of scripts/job_runner.ps1)
+  web/                 local web app: app.py (FastAPI API, 127.0.0.1 only) + static/ (index.html, analysis.html, app.js, app.css)
 configs/local.example.toml  template for configs/local.toml (gitignored: real host, paths, never_commit words)
 configs/pitch/         pitch outlines (JSON polygons, committed): soccertrack-v2/<seq>.json from the dataset's
                        keypoints (scripts/pitch_from_keypoints.py); soccertrack-v2-hand/ = hand-marked (2 clips)
@@ -118,6 +122,9 @@ scripts/               runnable entry points
   compare_runs.py      metrics table + side-by-side video from saved run folders (main env)
   evaluate_mot.py      score the pipeline on MOT-labelled clips (SoccerTrack v2), on the GPU worker
   jobs.py              background jobs on the configured backend (local default, or --backend remote)
+  web.py               start the local web app: http://127.0.0.1:8765
+  analyse_video.py     one video -> outputs/analyses/<name>/ (detect/colour/track; with a calibration also
+                       coach outputs + radar); what the web app runs as a job, on either backend
   remote_job.py        background jobs on the GPU worker: start / status / fetch / list (survive disconnects);
                        `start NAME --wsl -- <script>.py|.sh` runs it in the WSL training distro (wsl_job.sh)
   prepare_detection_data.py  SoccerTrack clips + GT -> COCO tiles for training (refuses the test clips)
@@ -217,9 +224,9 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
 - **Tiling (automatic):** frames at least 2:1 wide (e.g. 4096×1080 panoramas) are cut into
   overlapping square tiles (side = frame height, ≥20% overlap; 5 tiles for 4096×1080) and detected
   in one batch. Boxes touching inner tile edges are dropped, and duplicates are merged with NMS.
-  16:9 video (Veo) is **not** tiled. `--tiling auto|on|off` (`tiling.py`, recorded in
+  16:9 video is **not** tiled. `--tiling auto|on|off` (`tiling.py`, recorded in
   `detect.json`). About 2.5× slower per frame. Forcing `on` for 16:9 (2 tiles) found more people
-  (22.8 vs 17.6 per frame on the 20 s clip), worth testing on Veo footage later.
+  (22.8 vs 17.6 per frame on the 20 s clip), worth testing on 16:9 match footage later.
 - **Tracker choice:** `--tracker bytetrack|ocsort|cbiou|botsort|sort`, `--tracker-args '{"lost_track_buffer": 150, "iou": "giou"}'`
   and `--stitch/--no-stitch` (offline re-joining of broken tracks + gap filling, `stitch.py`), in
   both run_pipeline and evaluate_mot. **Default (decided 2026-12-01): OC-SORT (buffer 150, GIoU)
@@ -260,7 +267,7 @@ uv run python scripts/compare_runs.py outputs/runs/2e57b9_0_20s/{yolo-baseline,r
   cached detections of the run without it). Before tracking, person boxes whose foot point
   (bottom-centre) is outside the hand-marked outline by more than 0.2 × box height are dropped
   (`pitch.py`). Outlines follow the **outer white lines**, not the grass: grass often extends
-  past the lines (benches, logos, practice areas). Veo follow-cam needs per-frame outlines (Phase 3).
+  past the lines (benches, logos, practice areas). Moving (handheld) cameras need per-frame outlines (Phase 3).
   **With a calibration (`--calib-dir` / `--calib`, default since 2026-12-02)** the filter works in
   metres and per track (run name `-pitchm`): boxes > 5 m outside the lines are dropped before
   tracking; after stitching, tracks with < 50% of boxes at least 1 m inside the lines are dropped
@@ -306,6 +313,21 @@ Local jobs run detached (`python -m soccer_analysis.job_runner`, own session, `c
 macOS), so they survive the terminal or web server exiting. `--device` is added for scripts that
 take it. `scripts/remote_job.py` stays the remote-only CLI (adds `--wsl`, `--no-pull`).
 `run_pipeline.py --device` now defaults to `auto`.
+
+## Local web app (2026-12-06)
+`uv run python scripts/web.py` → http://127.0.0.1:8765 (only reachable from this machine; Host
+header must be localhost; no accounts, no cloud).
+1. Choose a video (uploaded into `data/uploads/`, gitignored) or one already in `data/`.
+2. Pick a pitch calibration (`configs/calib/...`; auto-picked when the file name contains a clip
+   id like 128057). Without one, only an annotated video is made: radar/heatmaps/shape/distances
+   need pitch metres. A calibration tool for the team's own cameras is still to come.
+3. Pick the backend (local / remote worker), optionally "quick test: first N frames".
+The job is `scripts/analyse_video.py` on that backend; remote results (small files) are fetched
+back automatically when it finishes. Results page: radar video, team heatmaps, team shape,
+distance chart + per-track table with the reliability flags (hatched / ⚠ + reason). Records:
+`outputs/web/analyses/<name>.json`; results: `outputs/analyses/<name>/`. The fine-tuned detector
+is used when its weights exist on the machine running the job (else the pretrained one, noted).
+Tested 2026-12-06 on a 30 s M7 clip on the remote worker (125 s) and the 20 s clip locally.
 
 ## Remote GPU worker (Windows PC, RX 7900 XTX)
 - **Reach it:** `ssh <worker>` from the Mac (over Tailscale; the alias in `~/.ssh/config` holds
@@ -472,7 +494,7 @@ takes ~3 min on a warm Mac).)
 5. **Homography** (`ViewTransformer`, `cv2.findHomography`): the visible keypoints are matched
    to their real pitch positions, giving a transform from image pixels to pitch coordinates.
    Each player's foot point (box bottom-centre) is mapped onto a 2D pitch drawing = **radar**.
-   This is computed per frame, which is what Phase 3 needs for Veo follow-cam footage.
+   This is computed per frame, which is what Phase 3 needs for moving-camera footage.
 6. **Ball detection** (separate mode): a separate YOLO model on 640×640 tiles
    (`InferenceSlicer`), because the ball is tiny.
 
@@ -520,10 +542,10 @@ belong on the Windows/AMD PC.
   - ✅ **Fine-tuned RF-DETR Medium on SoccerTrack** (2026-12-03, WSL2 on the GPU worker): test HOTA
     40.3 → 45.7. 60 epochs tried 2026-12-04: no test gain (44.5). Possible next: choose the
     person threshold on more clips (cross-validation over training matches), a ball class from
-    another dataset, Veo footage.
+    another dataset, the team's own footage (fixed stadium camera, handheld).
   - ✅ **Ball track** (2026-12-04): scored against SoccerTrack's reference ball (test F1@3m
-    4.8 → 10.6), drawn in the M7 radar. **Paused on panoramas until we have follow-cam (Veo)
-    footage** (owner, 2026-12-04). Ball datasets researched in `docs/ball-datasets.md`: none
+    4.8 → 10.6), drawn in the M7 radar. **Paused on panoramas until we have the team's own
+    footage** (fixed stadium camera / handheld) (owner, 2026-12-04). Ball datasets researched in `docs/ball-datasets.md`: none
     clearly usable yet; ask the owner before using any.
   - ✅ **First coach outputs** (2026-12-04, M7, Mac): team heatmaps, average shape, distance per
     tracked player with reliability flags (`scripts/coach_report.py`, `outputs/coach/<clip>/`).
@@ -535,11 +557,12 @@ belong on the Windows/AMD PC.
 - **Phase 2:** Restructure the pipeline into **stages that each save their output to a file**
   (detections → tracks → pitch coordinates → stats). Add team classification, a possession
   estimate, and heatmaps.
-- **Phase 3:** Handle **Veo follow-cam** footage by mapping each frame onto the pitch
+- **Phase 3:** Handle **moving-camera (handheld)** footage by mapping each frame onto the pitch
   separately. Build a tool where the coach **confirms player identities** (the system guesses
   jersey numbers, the coach corrects them).
 - **Phase 4:** Detect **events** (passes, turnovers, shots), find patterns for each player, and
   generate **LLM coaching tips**. **Every tip must link to the clips that support it.**
-- **Phase 5:** **Web app**: uploads, a job queue, a GPU worker, and a results page (Next.js on
-  Vercel).
+- **Phase 5:** **Web app**: uploads, a job queue, a GPU worker, and a results page. ✅ First
+  private, local-only version (2026-12-06, FastAPI + plain HTML/JS, local or remote backend).
+  Later: frontend framework (license check first), hosting.
 - **Phase 6:** **Pilot** with 1–2 real coaches.

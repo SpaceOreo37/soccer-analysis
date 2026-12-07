@@ -47,7 +47,7 @@ follow from that:
      SoccerTrack v2's are still to be checked (Phase 1 task).
 
 **Why:** we have to retrain on amateur footage anyway. Roboflow's sample models were
-trained on professional Bundesliga broadcasts and won't transfer well to Veo youth and high
+trained on professional Bundesliga broadcasts and won't transfer well to youth and high
 school footage. Since we're training our own models regardless, switching to an
 Apache-licensed detector costs little extra. It keeps the whole project permissive: anyone,
 including clubs, schools and companies, can use, host and build on it without AGPL
@@ -106,6 +106,7 @@ Notes:
 | OpenCV (`opencv-python`) | Image processing, homography | Apache-2.0 | None. |
 | scikit-learn, umap-learn, numpy, scipy, numba | Clustering teams, maths | BSD | None. |
 | matplotlib (direct dependency since 2026-12-04; already in the lock via supervision) | Coach images (heatmaps, charts) | Matplotlib License (PSF-based, BSD-compatible); its own dependencies (contourpy, cycler, fonttools, kiwisolver, pillow, pyparsing, python-dateutil) were already in the lock | Keep its copyright notice if we ever redistribute it. |
+| fastapi, uvicorn (direct, since 2026-12-06) | Local web app API + server | MIT (fastapi), BSD-3-Clause (uvicorn); new in the lock with them: starlette (BSD-3-Clause), opentelemetry-api (Apache-2.0). Their other dependencies (pydantic, anyio, click, h11, ...) were already in the lock | None. |
 | tqdm, certifi | Progress bars, SSL certificates | MPL-2.0 (+MIT) | None unless we edit their files. |
 | gdown | Downloading models | MIT | None. |
 | ffmpeg (Homebrew build) | Trimming and re-encoding video | **GPL** (built with `--enable-gpl --enable-libx264`) | We run it as a separate program, which doesn't affect our license. It only matters if we ever *bundle* ffmpeg binaries (e.g. in a Docker image); then we'd follow the GPL for ffmpeg itself. |
@@ -218,3 +219,15 @@ kept, and never committing real match footage anywhere public (the repo already 
 - AGPL section 13 explainers: https://choosealicense.com/licenses/agpl-3.0/, https://opensource.com/article/17/1/providing-corresponding-source-agplv3-license
 - Dataset: https://universe.roboflow.com/roboflow-jvuqo/football-players-detection-3zvbc
 - Package licenses: read from installed package metadata (`importlib.metadata`) and PyPI.
+
+## Web frontend stack (checked 2026-12-06, nothing installed)
+
+The roadmap says Next.js, but Next.js 16.5 **fails our rules** on two packages:
+- `caniuse-lite` (a required dependency, via browserslist): **CC-BY-4.0**. Our rules allow CC BY
+  only for training data, not for software dependencies.
+- `sharp` (optional, installed by default; Apache-2.0) pulls in `@img/sharp-libvips-*`:
+  **LGPL-3.0-or-later**.
+**Owner's decision (2026-12-06): Python-only for now.** The first local web app is FastAPI
+serving plain HTML/JS pages (no npm). Revisit a React/Next.js frontend in Phase 5 (options: an
+explicit exception for build-time-only `caniuse-lite` and disabling sharp, or Vite + React with
+the SWC plugin after a full npm license scan).

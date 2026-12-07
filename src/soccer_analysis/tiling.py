@@ -12,7 +12,7 @@ detector on all tiles in one batch, shifts the boxes back to full-frame coordina
    per-class non-maximum suppression.
 
 Used automatically when width / height >= TILE_MIN_ASPECT (2.0); 16:9 video (1.78), such as
-Veo follow-cam, is not tiled. Our own code (Apache-2.0) + supervision's NMS (MIT).
+ordinary match video, is not tiled. Our own code (Apache-2.0) + supervision's NMS (MIT).
 """
 
 from __future__ import annotations

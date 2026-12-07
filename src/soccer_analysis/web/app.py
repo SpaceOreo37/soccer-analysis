@@ -266,7 +266,10 @@ def list_analyses() -> list[dict]:
 @app.get("/api/analyses/{name}")
 def get_analysis(name: str) -> dict:
     rec = _read_record(name)
-    out = {**rec, "busy": _busy.get(name), "status": None, "progress": None, "results": _results(name)}
+    busy = _busy.get(name)
+    # while results are being copied back, some files may be missing: don't show them yet
+    out = {**rec, "busy": busy, "status": None, "progress": None,
+           "results": None if busy == "fetching" else _results(name)}
     if rec["phase"] == "done" and out["results"] is not None:   # finished and here: no need to ask the worker
         out["progress"] = {"step": 0, "steps": 0, "label": "done", "fraction": 1.0}
         log = ANALYSES / name / "job-log.txt"
@@ -280,7 +283,9 @@ def get_analysis(name: str) -> dict:
         else:
             out["status"] = st.to_dict()
             out["progress"] = _progress(st)
-            if st.state == "finished" and out["results"] is None and rec["backend"] == "remote":
+            if busy == "fetching":
+                pass
+            elif st.state == "finished" and out["results"] is None and rec["backend"] == "remote":
                 def fetch(st=st) -> None:
                     get_backend(load_settings(), "remote").fetch(name)
                     (ANALYSES / name / "job-log.txt").write_text("\n".join(st.log_tail) + "\n")

@@ -1064,6 +1064,54 @@ home paths, emails:**
 - Remote: **the PC was unreachable today** (SSH timed out), so it wasn't tested live. Offline,
   the new code builds *identical* launch scripts and job files to the old `remote_job.py` for an
   eval, a WSL training and a GPU check job (except the intended `WIN_REPO`), and parses the
-  worker's status answers correctly. Live check to do next time the PC is on:
-  `uv run python scripts/remote_job.py start privacy-check --force -- scripts/check_gpu.py`,
-  then `status` / `fetch`.
+  worker's status answers correctly. **Live check later the same day (PC back online): passed**
+  (`jobs.py --backend remote` start / status with log tail / fetch of a GPU check job).
+
+**Owner's decisions:** leave git history as it is (no rewrite); future commits use the GitHub
+noreply address (set in this clone's git config).
+
+## 2026-12-06 (afternoon): First local web app (private, no cloud)
+
+**Stack (owner's decision): Python-only for now.** FastAPI (MIT) + uvicorn (BSD-3) serving plain
+HTML/JS pages; no npm and no build step. Why not Next.js: its required dependency `caniuse-lite`
+is CC-BY-4.0 (we allow CC BY only for training data) and its default image library pulls in
+LGPL-3.0 `libvips` (details in `docs/licensing.md`). New in the lock: fastapi, starlette,
+uvicorn, opentelemetry-api, all license-checked before installing.
+
+**What it does** (`uv run python scripts/web.py` → http://127.0.0.1:8765):
+1. choose a video on the Mac (streamed into `data/uploads/`, gitignored) or one already there;
+2. pick a pitch calibration (auto-picked from a clip id in the file name) and the backend:
+   this computer or the remote GPU worker (from `configs/local.toml`, nothing hard-coded);
+3. follow progress (step k of n, detection frames, log tail); remote results are copied back
+   automatically;
+4. results page: radar video, team heatmaps, team shape, distance chart and a per-track table
+   with the "unreliable" markings kept (hatched bars, ⚠ rows with the reason).
+Private by design: listens on 127.0.0.1 only, rejects requests not addressed to localhost
+(DNS-rebinding protection), no accounts. Server data is inserted into pages as text only.
+One job = `scripts/analyse_video.py` (detect + shirt colours + track; with a calibration also
+`coach_report.py` + `render_radar.py`; without one an annotated video and a note why there's no
+radar). Input sources: fixed stadium cameras and handheld video (the team doesn't use Veo, owner
+2026-12-06); removed the Veo assumptions from CLAUDE.md, README, docs and docstrings.
+
+**End-to-end test:**
+- PC needed a refresh first (the lock changed): pulled and re-ran `setup_windows_rocm.ps1`
+  (added exactly the 4 new packages; `uv pip check` OK).
+- Local: 20 s broadcast clip, quick test (100 frames), no calibration: 17 s, annotated video +
+  note. Upload, progress and results all worked.
+- Remote: **a 30 s piece of test clip M7** (first 725 frames, cut on the PC, copied to the Mac,
+  then uploaded through the app as a user would), calibration auto-picked, run on the PC:
+  first run ~1.5 min to update the PC and copy the 41 MB video, then 140 s of processing.
+- **Bug found and fixed:** the coach outputs only showed tracks on screen for >= 30 s (written
+  for 4-minute clips), so on a 29 s clip the distance chart and table were empty ("0 of 0").
+  The cutoff is now min(30 s, half the clip); the shape plot's "< 1 min" caption (assumed 4 min)
+  now says "< 25% of the clip". 4-minute results are unchanged.
+- Re-run after the fix: 125 s on the PC; 24 tracks, 21 on screen for >= 14.5 s,
+  **19 of 21 reliable**; teams blue vs white; the 2 flagged tracks swapped across teams (shirt
+  colour 14-19% other team). Screenshots checked: every section renders.
+- Second fix: while results were being copied back, the page could show them before the radar
+  video arrived; results now appear only after the copy finishes.
+- Radar dots are coloured per tracker ID, not by team; the page now says so.
+  Next: colour the radar by team.
+
+**Not done / next:** a calibration tool for the team's own cameras (without one, new videos get
+no radar/heatmaps); radar coloured by team; a full-match timing on the PC (`--max-frames` off).

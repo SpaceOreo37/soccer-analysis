@@ -22,7 +22,7 @@ How the mapping is built from matched points (image pixel <-> pitch metres):
 Checked by leaving out one interior point at a time (SoccerTrack v2, 3 clips): about
 0.1-3 m error, up to ~5 m far from any point. Players' foot points are the box bottom-centre.
 
-For a moving camera (Veo follow-cam) the points will come from detected pitch landmarks in
+For a moving camera (e.g. handheld) the points will come from detected pitch landmarks in
 every frame (Phase 3); this module is the fixed-camera version.
 
 JSON format (configs/calib/<dataset>/<seq>.json):
