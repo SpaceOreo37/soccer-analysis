@@ -10,6 +10,7 @@
 <header>
   <h1>Soccer analysis</h1>
   <p class="muted">Private and local: this page and your videos stay on this computer.</p>
+  <p class="nav"><a href="/calibrate">Calibrate a camera →</a></p>
 </header>
 <main>
   <section class="card">
@@ -31,12 +32,14 @@
         <label>Maps the camera image to the pitch. Needed for the radar, heatmaps, shape and distances.
           <select id="calib"><option value="">None (players and tracks only)</option></select>
         </label>
-        <p class="muted small">Calibrations exist only for the SoccerTrack fixed cameras so far. If the file name
-          contains a clip number (e.g. 128057), the matching one is picked automatically.</p>
+        <p class="muted small">Your own cameras: make one with the <a href="/calibrate">calibration tool</a> (once per
+          fixed camera position). SoccerTrack clips: if the file name contains a clip number (e.g. 128057), the
+          matching one is picked automatically.</p>
       </fieldset>
       <fieldset>
         <legend>3. Where to run it</legend>
         <div id="backends"></div>
+        <p class="notice small" id="worker-note" role="status"></p>
         <label class="inline"><input type="checkbox" id="quick"> Quick test: only the first
           <input type="number" id="max-frames" value="250" min="25" step="25" class="narrow"> frames</label>
       </fieldset>

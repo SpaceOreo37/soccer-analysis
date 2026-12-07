@@ -144,11 +144,12 @@ def draw_panel(pitch: Pitch, frame: int, df: pl.DataFrame, title: str, id_col: s
 
 def render_radar(panels: Sequence[tuple[str, pl.DataFrame, str]], out: Path, fps: float, start: int, end: int,
                  px_per_m: float = PX_PER_M, header: str = "",
-                 balls: Sequence[pl.DataFrame | None] | None = None) -> Path:
+                 balls: Sequence[pl.DataFrame | None] | None = None,
+                 pitch_size: tuple[float, float] = (PITCH_LENGTH, PITCH_WIDTH)) -> Path:
     """Write a radar video for frames [start, end). `panels`: (title, positions, id column), drawn
     side by side; positions need frame, <id column>, pitch_x, pitch_y in metres. `balls`: one ball
     table (frame, pitch_x, pitch_y[, source]) or None per panel."""
-    pitch = Pitch(px_per_m)
+    pitch = Pitch(px_per_m, length=pitch_size[0], width=pitch_size[1])
     balls = list(balls) if balls is not None else [None] * len(panels)
     data = [(t, smooth_positions(df.filter((pl.col("frame") >= start - TRAIL_FRAMES) & (pl.col("frame") < end)),
                                  id_col), id_col) for t, df, id_col in panels]

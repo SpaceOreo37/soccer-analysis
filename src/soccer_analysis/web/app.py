@@ -14,6 +14,15 @@ fetched back when the job finishes). Each analysis = one job running scripts/ana
     GET  /api/analyses                    list
     GET  /api/analyses/{name}             state, progress, log tail, results
     GET  /api/analyses/{name}/files/{f}   result files (images, videos, csv)
+    GET  /api/worker                      is the remote GPU worker reachable right now? (cached briefly)
+
+Pitch calibration tool (/calibrate; fixed cameras, see calibrate.py):
+    GET  /api/video-info?video=           size, fps, length
+    GET  /api/frame?video=&t=             one frame as JPEG
+    GET  /api/calib/pitch?length=&width=  landmarks, clickable lines and the pitch drawing (metres)
+    POST /api/calib/fit                   clicks -> mapping report + pitch lines drawn in image pixels
+    POST /api/calib/save                  -> data/calib/<name>.json (+ .jpg of the frame); gitignored
+    GET  /api/calib/saved/{name}          a saved calibration (to edit it); /frame = its frame
 """
 
 from __future__ import annotations
@@ -21,6 +30,7 @@ from __future__ import annotations
 import csv
 import json
 import re
+import subprocess
 import threading
 import time
 from datetime import datetime
@@ -28,17 +38,20 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from soccer_analysis.jobs import JobError, JobStatus, get_backend
+from soccer_analysis import calibrate
+from soccer_analysis.jobs import UNREACHABLE, JobError, JobStatus, WorkerUnreachable, get_backend
+from soccer_analysis.landmarks import landmarks, lines, pitch_lines
 from soccer_analysis.settings import REPO_ROOT, ConfigError, load_settings
 
 STATIC = Path(__file__).parent / "static"
 UPLOADS = REPO_ROOT / "data" / "uploads"
 RECORDS = REPO_ROOT / "outputs" / "web" / "analyses"
 ANALYSES = REPO_ROOT / "outputs" / "analyses"
+OWN_CALIB = REPO_ROOT / "data" / "calib"          # calibrations made with the tool (gitignored, like videos)
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".mts"}
 SCRIPT = "scripts/analyse_video.py"
 STEP_RE = re.compile(r"\[step (\d+)/(\d+)\] (.*)")
@@ -51,6 +64,18 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 _lock = threading.Lock()
 _busy: dict[str, str] = {}                              # analysis name -> "submitting" | "fetching"
 _status_cache: dict[str, tuple[float, JobStatus]] = {}   # remote status, refreshed at most every few s
+_worker = {"checked": 0.0, "reachable": None}             # last known: can we reach the remote worker?
+WORKER_CACHE_S = 15
+
+
+def _worker_seen(ok: bool) -> None:
+    _worker.update(checked=time.time(), reachable=ok)
+
+
+def _worker_reachable(max_age: float = WORKER_CACHE_S) -> bool:
+    if _worker["reachable"] is None or time.time() - _worker["checked"] > max_age:
+        _worker_seen(get_backend(load_settings(), "remote").reachable())
+    return bool(_worker["reachable"])
 
 
 # ------------------------------------------------------------------------------------ helpers
@@ -93,7 +118,10 @@ def _repo_rel(path: str, under: str, suffixes: set[str]) -> Path:
 
 
 def _calibrations() -> list[str]:
-    return sorted(p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "configs" / "calib").rglob("*.json"))
+    found = list((REPO_ROOT / "configs" / "calib").rglob("*.json"))
+    if OWN_CALIB.exists():
+        found += OWN_CALIB.glob("*.json")
+    return sorted(p.relative_to(REPO_ROOT).as_posix() for p in found)
 
 
 def _videos() -> list[dict]:
@@ -126,8 +154,15 @@ def _status(rec: dict) -> JobStatus:
         cached = _status_cache.get(name)
         if cached and time.time() - cached[0] < 4:
             return cached[1]
-    st = get_backend(load_settings(), rec["backend"]).status(name, lines=40)
+        if _worker["reachable"] is False and time.time() - _worker["checked"] < 10:
+            raise WorkerUnreachable(UNREACHABLE)   # don't wait for another SSH timeout every poll
+    try:
+        st = get_backend(load_settings(), rec["backend"]).status(name, lines=40)
+    except WorkerUnreachable:
+        _worker_seen(False)
+        raise
     if rec["backend"] == "remote":
+        _worker_seen(True)
         _status_cache[name] = (time.time(), st)
     return st
 
@@ -155,7 +190,13 @@ def _in_thread(name: str, phase: str, work) -> None:
     def body() -> None:
         try:
             work()
-        except (JobError, ConfigError, OSError) as e:
+        except WorkerUnreachable as e:
+            _worker_seen(False)
+            if phase == "submitting":   # the job never started: say so; it can be started again
+                _update_record(name, error=f"{e} This analysis didn't start: start it again when the PC is awake.",
+                               phase="error")
+            # fetching: leave it; the page keeps asking and fetches when the PC is back
+        except (JobError, ConfigError, OSError, subprocess.CalledProcessError) as e:
             _update_record(name, error=str(e), phase="error")
         finally:
             with _lock:
@@ -168,6 +209,11 @@ def _in_thread(name: str, phase: str, work) -> None:
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(STATIC / "index.html")
+
+
+@app.get("/calibrate")
+def calibrate_page() -> FileResponse:
+    return FileResponse(STATIC / "calibrate.html")
 
 
 @app.get("/analysis/{name}")
@@ -185,6 +231,16 @@ def settings() -> dict:
                          "remote": {"available": remote_ok,
                                     "note": "" if remote_ok else "set [remote] in configs/local.toml"}},
             "calibrations": _calibrations(), "videos": _videos()}
+
+
+@app.get("/api/worker")
+def worker(refresh: bool = False) -> dict:
+    """For the home page: is the remote GPU worker reachable right now?"""
+    try:
+        ok = _worker_reachable(max_age=0 if refresh else WORKER_CACHE_S)
+    except (JobError, ConfigError) as e:
+        return {"configured": False, "reachable": False, "message": str(e)}
+    return {"configured": True, "reachable": ok, "message": "" if ok else UNREACHABLE}
 
 
 @app.put("/api/videos/{filename}")
@@ -219,9 +275,11 @@ class NewAnalysis(BaseModel):
 @app.post("/api/analyses")
 def start_analysis(req: NewAnalysis) -> dict:
     video = _repo_rel(req.video, "data", VIDEO_EXT)
-    calib = _repo_rel(req.calib, "configs/calib", {".json"}) if req.calib else None
+    calib = None
+    if req.calib:
+        calib = _repo_rel(req.calib, "data/calib" if req.calib.startswith("data/") else "configs/calib", {".json"})
     pitch = None
-    if calib:   # the matching pitch outline, if there is one (configs/pitch/<dataset>/<clip>.json)
+    if calib and calib.parts[0] == "configs":   # dataset cameras: the matching outline (configs/pitch/<dataset>/<clip>.json)
         cand = REPO_ROOT / "configs" / "pitch" / calib.relative_to("configs/calib")
         pitch = cand.relative_to(REPO_ROOT) if cand.exists() else None
     if req.backend not in ("local", "remote"):
@@ -230,6 +288,8 @@ def start_analysis(req: NewAnalysis) -> dict:
         backend = get_backend(load_settings(), req.backend)
     except (JobError, ConfigError) as e:
         raise HTTPException(400, str(e))
+    if req.backend == "remote" and not _worker_reachable(max_age=5):
+        raise HTTPException(503, UNREACHABLE)
     name = _safe_name(f"{video.stem[:36]}-{datetime.now():%Y%m%d-%H%M%S}")
     args = ["--source", video.as_posix(), "--name", name]
     if calib:
@@ -278,8 +338,10 @@ def get_analysis(name: str) -> dict:
     elif rec["phase"] in ("submitted", "fetching", "done"):
         try:
             st = _status(rec)
+        except WorkerUnreachable as e:
+            out["worker_unreachable"] = str(e)   # asleep/off: the page says so and keeps checking
         except (JobError, ConfigError) as e:
-            out["status_error"] = str(e)   # e.g. the worker is unreachable right now
+            out["status_error"] = str(e)
         else:
             out["status"] = st.to_dict()
             out["progress"] = _progress(st)
@@ -307,3 +369,127 @@ def analysis_file(name: str, filename: str) -> FileResponse:
     if not p.is_file():
         raise HTTPException(404, "no such file")
     return FileResponse(p)
+
+
+# --------------------------------------------------------------------- pitch calibration tool
+def _open_video(video: str):
+    import cv2
+
+    path = _repo_rel(video, "data", VIDEO_EXT)
+    cap = cv2.VideoCapture(str(REPO_ROOT / path))
+    if not cap.isOpened():
+        raise HTTPException(400, f"can't open the video: {video}")
+    return cap
+
+
+@app.get("/api/video-info")
+def video_info(video: str) -> dict:
+    import cv2
+
+    cap = _open_video(video)
+    try:
+        fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+        frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        return {"width": int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), "height": int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+                "fps": round(fps, 3), "frames": frames, "seconds": round(frames / fps, 2)}
+    finally:
+        cap.release()
+
+
+def _grab(video: str, t: float):
+    import cv2
+
+    cap = _open_video(video)
+    try:
+        fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+        frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, min(int(round(t * fps)), frames - 1)))
+        ok, frame = cap.read()
+    finally:
+        cap.release()
+    if not ok:
+        raise HTTPException(400, f"can't read a frame at {t} s")
+    return frame
+
+
+@app.get("/api/frame")
+def frame(video: str, t: float = 0.0) -> Response:
+    import cv2
+
+    ok, jpg = cv2.imencode(".jpg", _grab(video, t), [cv2.IMWRITE_JPEG_QUALITY, 92])
+    return Response(jpg.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+def _pitch_size(length: float, width: float) -> tuple[float, float]:
+    if not (45 <= length <= 125 and 25 <= width <= 95 and width < length):
+        raise HTTPException(400, "pitch size out of range (length 45-125 m, width 25-95 m)")
+    return float(length), float(width)
+
+
+@app.get("/api/calib/pitch")
+def calib_pitch(length: float = 105.0, width: float = 68.0) -> dict:
+    L, W = _pitch_size(length, width)
+    return {"landmarks": landmarks(L, W), "lines": lines(L, W),
+            "drawing": [[[round(float(x), 2), round(float(y), 2)] for x, y in pl] for pl in pitch_lines(L, W, step=1.0)]}
+
+
+class CalibClicks(BaseModel):
+    video: str
+    time_s: float = 0.0
+    image_size: tuple[int, int]
+    pitch_size: tuple[float, float] = (105.0, 68.0)
+    clicks: dict[str, tuple[float, float]]
+    line_clicks: list[dict] = []
+    name: str | None = None
+
+
+def _fit(req: CalibClicks):
+    size = _pitch_size(*req.pitch_size)
+    for c in req.line_clicks:
+        if not (isinstance(c.get("line"), str) and all(isinstance(c.get(k), (int, float)) for k in ("x", "y"))):
+            raise HTTPException(400, "line clicks need line, x, y")
+    try:
+        return calibrate.fit(req.clicks, tuple(req.image_size), size, req.line_clicks)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/calib/fit")
+def calib_fit(req: CalibClicks) -> dict:
+    pmap, report = _fit(req)
+    return {"report": report, "overlay": calibrate.overlay(pmap, tuple(req.image_size))}
+
+
+@app.post("/api/calib/save")
+def calib_save(req: CalibClicks) -> dict:
+    import cv2
+
+    name = _safe_name(req.name or "", 50)
+    if not req.name or name != req.name:
+        raise HTTPException(400, "name: letters, digits, - _ . only (e.g. skyline-home-cam)")
+    video = _repo_rel(req.video, "data", VIDEO_EXT).as_posix()
+    pmap, report = _fit(req)
+    data = calibrate.calibration_json(pmap, report, name, video, req.time_s, req.clicks, req.line_clicks)
+    OWN_CALIB.mkdir(parents=True, exist_ok=True)
+    (OWN_CALIB / f"{name}.json").write_text(json.dumps(data, indent=1) + "\n")
+    cv2.imwrite(str(OWN_CALIB / f"{name}.jpg"), _grab(video, req.time_s), [cv2.IMWRITE_JPEG_QUALITY, 90])
+    return {"path": f"data/calib/{name}.json", "report": report}
+
+
+def _own_calib(name: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,50}", name) or not (OWN_CALIB / f"{name}.json").is_file():
+        raise HTTPException(404, "no such calibration")
+    return OWN_CALIB / f"{name}.json"
+
+
+@app.get("/api/calib/saved/{name}")
+def calib_saved(name: str) -> dict:
+    return json.loads(_own_calib(name).read_text())
+
+
+@app.get("/api/calib/saved/{name}/frame")
+def calib_saved_frame(name: str) -> FileResponse:
+    jpg = _own_calib(name).with_suffix(".jpg")
+    if not jpg.is_file():
+        raise HTTPException(404, "no frame saved")
+    return FileResponse(jpg, headers={"Cache-Control": "no-store"})

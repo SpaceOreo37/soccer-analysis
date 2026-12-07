@@ -46,7 +46,10 @@ def main() -> None:
     video = read_json(a.run_dir / "detect.json")["video"]
     fps, n_frames = float(video["fps"]), int(video["frames_processed"])
 
-    table, info = assign_teams(tracks, appearance)
+    calib_info = read_json(a.run_dir / "track.json").get("calibration") or {}
+    pitch_size = tuple(calib_info.get("pitch_size") or (105.0, 68.0))
+    coach_plots.set_pitch_size(*pitch_size)
+    table, info = assign_teams(tracks, appearance, pitch_length=pitch_size[0])
     boxes = box_teams(tracks, appearance, table, info)
     summary = coach.flag_tracks(coach.track_summary(boxes, fps, n_frames))
     teams = {t: {"name": colour_name(info["centres"][t]), "rgb": histogram_rgb(info["centres"][t]),
@@ -59,7 +62,7 @@ def main() -> None:
     subtitle = f"{a.name or a.run_dir.name}, {int(minutes)}:{round(minutes % 1 * 60):02d} of play"
     grids = {}
     for t in ("A", "B"):
-        grids[t], extent = coach.team_heatmap(boxes, t)
+        grids[t], extent = coach.team_heatmap(boxes, t, length=pitch_size[0], width=pitch_size[1])
     coach_plots.plot_heatmaps(grids, extent, teams, a.out / "heatmaps.png", subtitle)
     coach_plots.plot_shape(summary, teams, a.out / "shape.png", subtitle)
     coach_plots.plot_distances(summary, teams, a.out / "distance.png", subtitle, min_seconds=min_seconds)

@@ -1,0 +1,138 @@
+{
+ "about": "Points picked by eye (zoomed crops, not the dataset's annotations) on frame 250 (10 s) of SoccerTrack v2 clip 128057 (M7), 4096x1080, to test the calibration tool against the dataset's calibration (scripts/check_calibration_tool.py). Goal-area corners and some goal-line points were too blurry to place.",
+ "video_frame": {
+  "clip": "128057",
+  "time_s": 10.0
+ },
+ "image_size": [
+  4096,
+  1080
+ ],
+ "pitch_size": [
+  105,
+  68
+ ],
+ "clicks": {
+  "corner_near_left": [
+   110,
+   598
+  ],
+  "box_left_goalline_near": [
+   430,
+   476
+  ],
+  "box_left_corner_near": [
+   710,
+   455
+  ],
+  "corner_far_left": [
+   1152,
+   219
+  ],
+  "box_left_corner_far": [
+   1292,
+   226
+  ],
+  "halfway_far": [
+   2032,
+   154
+  ],
+  "circle_far": [
+   2040,
+   212
+  ],
+  "circle_near": [
+   2057,
+   297
+  ],
+  "halfway_near": [
+   2128,
+   714
+  ],
+  "circle_left": [
+   1768,
+   259
+  ],
+  "circle_right": [
+   2330,
+   253
+  ],
+  "corner_far_right": [
+   2893,
+   196
+  ],
+  "box_right_corner_far": [
+   2767,
+   206
+  ],
+  "box_right_corner_near": [
+   3360,
+   421
+  ],
+  "box_right_goalline_near": [
+   3618,
+   435
+  ],
+  "corner_near_right": [
+   3936,
+   549
+  ]
+ },
+ "line_clicks": [
+  {
+   "line": "line_near_touchline",
+   "x": 400,
+   "y": 632
+  },
+  {
+   "line": "line_near_touchline",
+   "x": 800,
+   "y": 671
+  },
+  {
+   "line": "line_near_touchline",
+   "x": 1200,
+   "y": 699
+  },
+  {
+   "line": "line_near_touchline",
+   "x": 1600,
+   "y": 717
+  },
+  {
+   "line": "line_near_touchline",
+   "x": 2500,
+   "y": 702
+  },
+  {
+   "line": "line_near_touchline",
+   "x": 2900,
+   "y": 672
+  },
+  {
+   "line": "line_near_touchline",
+   "x": 3300,
+   "y": 628
+  },
+  {
+   "line": "line_near_touchline",
+   "x": 3700,
+   "y": 580
+  },
+  {
+   "line": "line_far_touchline",
+   "x": 1500,
+   "y": 178
+  },
+  {
+   "line": "line_far_touchline",
+   "x": 2600,
+   "y": 170
+  },
+  {
+   "line": "line_left_goalline",
+   "x": 600,
+   "y": 416
+  }
+ ]
+}

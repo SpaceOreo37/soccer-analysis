@@ -49,6 +49,15 @@ class JobError(RuntimeError):
     """A job can't be started/read; the message says why and what to do."""
 
 
+class WorkerUnreachable(JobError):
+    """The remote worker can't be reached over SSH (asleep, switched off, or off the network)."""
+
+
+UNREACHABLE = ("Can't reach the GPU PC. It's probably asleep or switched off (or not connected to the "
+               "network/Tailscale). Wake it up (move the mouse or press a key on it), then try again. "
+               "A job that had already started keeps running on the PC.")
+
+
 @dataclass
 class JobStatus:
     name: str
@@ -255,8 +264,21 @@ class RemoteBackend:
     # -- plumbing
     def ssh(self, command: str, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess[str]:
         """Run a cmd.exe command line on the worker."""
-        return run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", self.host, command],
-                   check=check, capture=capture)
+        r = run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", self.host, command], check=False, capture=capture)
+        if r.returncode == 255:   # ssh's own failure (no connection), not the command's
+            raise WorkerUnreachable(UNREACHABLE)
+        if check and r.returncode != 0:
+            raise JobError(f"Command on the worker failed (exit {r.returncode}): {command}")
+        return r
+
+    def reachable(self, timeout: int = 6) -> bool:
+        """Quick check: can we log in to the worker right now? (False when it's asleep or off.)"""
+        try:
+            r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={timeout}", self.host, "exit"],
+                               capture_output=True, timeout=timeout + 5)
+        except subprocess.TimeoutExpired:
+            return False
+        return r.returncode == 0
 
     def ps(self, script: str, check: bool = True) -> str:
         """Run a PowerShell script on the worker (base64-encoded: no quoting problems through ssh + cmd)."""
@@ -269,14 +291,21 @@ class RemoteBackend:
                           if not line.startswith(("#< CLIXML", "<Objs")))
         if check and r.returncode != 0:
             if r.returncode == 255:
-                raise JobError(f"Can't reach the remote worker over SSH (exit 255). Is it on and on the network?\n{clean}")
+                raise WorkerUnreachable(UNREACHABLE)
             raise JobError(f"Remote PowerShell failed (exit {r.returncode}):\n{clean}")
         return "\n".join(line for line in r.stdout.replace("\r", "").splitlines()
                          if not line.startswith(("#< CLIXML", "<Objs")))
 
     def scp_from(self, rel: str, dest: Path) -> None:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        run(["scp", "-q", "-o", "BatchMode=yes", f"{self.host}:{self.repo_fwd}/{rel.replace(chr(92), '/')}", str(dest)])
+        self._scp(["-q", f"{self.host}:{self.repo_fwd}/{rel.replace(chr(92), '/')}", str(dest)])
+
+    def _scp(self, args: list[str]) -> None:
+        r = run(["scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", *args], check=False)
+        if r.returncode != 0:
+            if not self.reachable():
+                raise WorkerUnreachable(UNREACHABLE)
+            raise JobError(f"Copying failed (scp exit {r.returncode}): {' '.join(args)}")
 
     def git_pull(self) -> None:
         """`git pull --ff-only` on the worker; stop if dependencies changed (its ROCm env must be rebuilt)."""
@@ -300,7 +329,7 @@ class RemoteBackend:
         if self.ssh(size_cmd, capture=True).stdout.strip() != str(source.stat().st_size):
             parent = str(rel.parent).replace("/", "\\")
             self.ssh(f"cd /d {self.repo} && if not exist {parent} mkdir {parent}")
-            run(["scp", "-o", "BatchMode=yes", str(source), f"{self.host}:{self.repo_fwd}/{rel.as_posix()}"])
+            self._scp([str(source), f"{self.host}:{self.repo_fwd}/{rel.as_posix()}"])
         else:
             print(f"Already on the worker: {win_rel}")
         return win_rel
@@ -321,6 +350,10 @@ class RemoteBackend:
         args = list(args)
         if "--source" in args:  # pipeline jobs: make sure the input video is on the worker
             self.ensure_file(Path(arg_value(args, "--source")))
+        for flag in ("--calib", "--pitch"):   # own calibrations live in data/ (not in git): copy them too
+            value = arg_value(args, flag)
+            if value and Path(value).parts[:1] == ("data",):
+                self.ensure_file(Path(value))
         if Path(script).name in DEVICE_SCRIPTS and "--device" not in args:
             args += ["--device", self.cfg.device]
         wsl_repo = self.cfg.wsl_repo.rstrip("/")

@@ -20,6 +20,7 @@ function fmtTime(iso) {
 
 function stateOf(a) {
   if (a.phase === "error") return "error";
+  if (a.worker_unreachable && !a.results) return "PC unreachable";
   if (a.phase === "submitting") return "submitting";
   if (a.busy === "fetching") return "fetching results";
   if (a.has_results || a.results) return "done";
@@ -33,7 +34,14 @@ const Home = {
   async init() {
     this.settings = await api("/api/settings");
     this.fillVideos(this.settings.videos);
-    for (const c of this.settings.calibrations) $("#calib").append(new Option(c.replace("configs/calib/", ""), c));
+    const groups = [["Your cameras", "data/calib/"], ["SoccerTrack (dataset)", "configs/calib/"]];
+    for (const [label, prefix] of groups) {
+      const items = this.settings.calibrations.filter((c) => c.startsWith(prefix));
+      if (!items.length) continue;
+      const og = document.createElement("optgroup"); og.label = label;
+      for (const c of items) og.append(new Option(c.replace(prefix, "").replace(/\.json$/, ""), c));
+      $("#calib").append(og);
+    }
     const box = $("#backends");
     for (const [key, label] of [["local", "This computer"], ["remote", "Remote GPU worker"]]) {
       const b = this.settings.backends[key];
@@ -41,14 +49,31 @@ const Home = {
       const radio = el("input"); radio.type = "radio"; radio.name = "backend"; radio.value = key;
       radio.disabled = !b.available; radio.checked = key === this.settings.default_backend;
       const note = key === "local" ? `device: ${b.device}` : (b.available ? "runs on the GPU PC; the video is copied there" : b.note);
-      row.append(radio, el("span", label), el("span", note, "muted small"));
+      const noteEl = el("span", note, "muted small");
+      if (key === "remote") { noteEl.id = "remote-note"; radio.addEventListener("change", () => this.checkWorker(true)); }
+      row.append(radio, el("span", label), noteEl);
       box.append(row);
     }
+    if (this.settings.backends.remote.available) this.checkWorker(false);
     $("#file").addEventListener("change", () => this.upload());
     $("#video").addEventListener("change", () => this.guessCalib());
     $("#new").addEventListener("submit", (e) => { e.preventDefault(); this.start(); });
     this.refreshList();
     setInterval(() => this.refreshList(), 5000);
+  },
+
+  async checkWorker(refresh) {
+    const note = $("#remote-note"), box = $("#worker-note");
+    note.textContent = "checking whether the GPU PC is awake…";
+    let w;
+    try { w = await api(`/api/worker${refresh ? "?refresh=true" : ""}`); }
+    catch (e) { note.textContent = ""; box.textContent = e.message; return; }
+    box.replaceChildren();
+    if (w.reachable) { note.textContent = "GPU PC is awake ✓ (the video is copied there)"; return; }
+    note.textContent = "GPU PC can't be reached right now";
+    const again = el("button", "Check again", "secondary small-btn"); again.type = "button";
+    again.addEventListener("click", () => this.checkWorker(true));
+    box.append(document.createTextNode(w.message + " "), again);
   },
 
   fillVideos(videos, select) {
@@ -157,6 +182,9 @@ const Analysis = {
     const frac = st === "done" ? 1 : (p ? p.fraction : 0);
     $("#bar").firstElementChild.style.width = `${(100 * frac).toFixed(1)}%`;
     $("#bar").setAttribute("aria-valuenow", Math.round(100 * frac));
+    $("#worker-note").textContent = a.worker_unreachable && !a.results
+      ? `${a.worker_unreachable} This page checks again by itself.` : "";
+    if (a.worker_unreachable && !a.results) $("#step").textContent = "Waiting for the GPU PC…";
     const errs = [a.error, a.status_error && `Can't read the job's status right now: ${a.status_error}`,
                   a.status && a.status.error, ...(a.notes || [])].filter(Boolean);
     if (a.status && ["failed", "stopped"].includes(a.status.state)) errs.unshift(`The job ${a.status.state}. See the log below.`);

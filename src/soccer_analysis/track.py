@@ -147,7 +147,8 @@ def run_tracking(
     (calibration.py). `space`: "pitch" (default with a calibration) or "image" (track image
     boxes, the default without one). `space_args`: {"box_m": .., "box_frac": ..} for "pitch".
     `pitch_filter_args` (pitch filter with a calibration): {"margin_m", "track_margin_m",
-    "track_min_frac", "track_stage"}, or {"mode": "outline"} for the old per-box image filter.
+    "track_min_frac", "track_stage"}, or {"mode": "outline"} for the old per-box image filter;
+    {"calib_only": true} = the metre filter without an outline file (only the calibration).
     `person_threshold`: overrides the detector's person operating threshold (detect.json), e.g.
     for a fine-tuned detector whose confidence scores are on a different scale."""
     import inspect
@@ -213,10 +214,13 @@ def run_tracking(
         raise ValueError("the metre pitch filter needs a pitch calibration (calib=)")
     if pf["track_stage"] not in ("before", "after"):
         raise ValueError(f"track_stage must be 'before' or 'after', not {pf['track_stage']!r}")
-    metre_filter = pitch is not None and pf["mode"] == "metres"
-    if pitch is not None:
-        outline = pitchmod.load_pitch(pitch)
-        pitchmod.check_size(outline, detect["video"]["width"], detect["video"]["height"], pitch)
+    # The metre filter needs only the calibration; historically it ran only when an outline file was
+    # also given. {"calib_only": true} turns it on without one (own cameras: no outline file).
+    metre_filter = pf["mode"] == "metres" and pmap is not None and (pitch is not None or bool(pf.get("calib_only")))
+    if pitch is not None or metre_filter:
+        if pitch is not None:
+            outline = pitchmod.load_pitch(pitch)
+            pitchmod.check_size(outline, detect["video"]["width"], detect["video"]["height"], pitch)
         removed = 0
         filtered = []
         for xyxy, conf, extra in per_frame:
@@ -228,7 +232,8 @@ def run_tracking(
             filtered.append((xyxy[keep], conf[keep], None if extra is None else extra[keep]))
         per_frame = filtered
         if metre_filter:
-            pitch_info = {"file": str(pitch), **pf, "boxes_removed": removed, "boxes_in": len(persons)}
+            pitch_info = {"file": str(pitch) if pitch is not None else None, **pf, "boxes_removed": removed,
+                          "boxes_in": len(persons)}
         else:
             pitch_info = {"file": str(pitch), "mode": "outline", "margin_frac": pitchmod.MARGIN_FRAC,
                           "min_margin_px": pitchmod.MIN_MARGIN_PX, "boxes_removed": removed,

@@ -92,7 +92,9 @@ def main() -> None:
         ok = ~np.isnan(ref[:, 0])
         balls[1] = pl.DataFrame({"frame": np.arange(n)[ok], "pitch_x": ref[ok, 0], "pitch_y": ref[ok, 1]})
     out = args.out or args.run_dir / "radar.mp4"
-    render_radar(panels, out, fps, start, end, header=args.run_dir.name, balls=balls)
+    calib_info = read_json(args.run_dir / "track.json").get("calibration") or {}
+    render_radar(panels, out, fps, start, end, header=args.run_dir.name, balls=balls,
+                 pitch_size=tuple(calib_info.get("pitch_size") or (105.0, 68.0)))
     print(f"wrote {out} ({end - start} frames)")
 
 

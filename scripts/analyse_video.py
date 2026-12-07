@@ -7,6 +7,8 @@
 Steps (printed as "[step k/n] ..." so the web app can show progress):
   1. run_pipeline.py: detect (fine-tuned RF-DETR if its weights are on this machine, else the
      pretrained one), shirt colours, track -> outputs/runs/<clip>/web-<name>/
+     With a calibration but no outline (own cameras), people off the pitch are dropped using the
+     calibration (pitch filter in metres, {"calib_only": true}).
   2. with a pitch calibration: coach_report.py (team heatmaps, average shape, distance per
      track + reliability flags) and render_radar.py (top-down radar video);
      without one: the annotated video only (positions on the pitch need a calibration).
@@ -84,6 +86,8 @@ def main() -> None:
         cmd += ["--calib", a.calib]
     if a.pitch:
         cmd += ["--pitch", a.pitch]
+    elif a.calib:   # own cameras have no outline file: drop people off the pitch using the calibration alone
+        cmd += ["--pitch-filter-args", json.dumps({"calib_only": True})]
     if a.max_frames:
         cmd += ["--max-frames", a.max_frames]
     run(cmd)
@@ -106,7 +110,8 @@ def main() -> None:
         shutil.copy(run_dir / "annotated.mp4", out / "annotated.mp4")
         made["annotated"] = "annotated.mp4"
         notes.append("No pitch calibration for this video, so positions on the pitch (radar, heatmaps, shape, "
-                     "distances) can't be computed. A calibration tool for new cameras is still to come.")
+                     "distances) can't be computed. Make one for this camera with the calibration tool "
+                     "(link on the home page), then analyse the video again with it.")
 
     (out / "analysis.json").write_text(json.dumps({
         "name": a.name, "video": a.source.as_posix(), "finished": datetime.now().isoformat(timespec="seconds"),

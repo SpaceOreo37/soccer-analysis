@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Calibrate a camera · Soccer analysis (local)</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="wide">
+  <p><a href="/">← Back to analyses</a></p>
+  <h1>Calibrate a fixed camera</h1>
+  <p class="muted">Tell the app where the pitch is in this camera's picture by clicking known pitch points. Do it once per
+    camera position; every video from the same fixed camera can then use it. (Handheld / moving cameras: later.)</p>
+</header>
+<main class="wide">
+  <section class="card">
+    <h2>1. Camera and frame</h2>
+    <div class="row">
+      <label>Video from this camera
+        <select id="video"><option value="">(choose)</option></select>
+      </label>
+      <label>Moment (seconds)
+        <input type="number" id="time" value="0" min="0" step="0.5" class="narrow">
+      </label>
+      <button type="button" id="load" class="secondary">Show frame</button>
+    </div>
+    <p class="muted small">Pick a moment where the lines are easy to see and few players stand on them. Upload new
+      videos on the <a href="/">home page</a>.</p>
+    <div class="row">
+      <label>Pitch length (m) <input type="number" id="len" value="105" min="45" max="125" step="0.5" class="narrow"></label>
+      <label>Pitch width (m) <input type="number" id="wid" value="68" min="25" max="95" step="0.5" class="narrow"></label>
+      <label>or edit a saved calibration
+        <select id="saved"><option value="">(none)</option></select>
+      </label>
+    </div>
+    <p class="muted small">The outer size of your pitch (touchline × goal line). The markings inside (penalty area
+      16.5 m deep, goal area, centre circle) are assumed to be full-size.</p>
+    <p class="error" id="load-error" role="alert"></p>
+  </section>
+
+  <section class="card hidden" id="click-card">
+    <h2>2. Click the pitch points</h2>
+    <p class="small"><b>Pick a point</b> in the list or on the small pitch, then <b>click exactly where it is</b> in the
+      frame. Click a point again to move it. <span class="muted">Scroll to zoom in, drag to move around.
+      "Near" = the side closest to the camera; "left" and "right" as seen in the picture.</span></p>
+    <div class="calib-grid">
+      <div class="side">
+        <svg id="mini" class="mini" aria-label="Pitch diagram: click a point to pick it"></svg>
+        <p class="small" id="picked">Nothing picked.</p>
+        <div class="buttons">
+          <button type="button" id="undo" class="secondary small-btn" title="Ctrl+Z">Undo</button>
+          <button type="button" id="clear-all" class="secondary small-btn">Clear all</button>
+        </div>
+        <div id="lm-list" class="lm-list"></div>
+      </div>
+      <div>
+        <div class="viewport" id="viewport">
+          <div class="stage" id="stage">
+            <img id="frame" alt="Video frame to click on" draggable="false">
+            <svg id="overlay"><g id="ov-lines"></g><g id="marks"></g></svg>
+          </div>
+        </div>
+        <div class="row small">
+          <label class="inline"><input type="checkbox" id="show-lines" checked> Show the fitted pitch lines</label>
+          <button type="button" id="zoom-fit" class="secondary small-btn">Whole frame</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card hidden" id="check-card">
+    <h2>3. Check</h2>
+    <p id="fit-state" class="small"></p>
+    <ul id="fit-summary" class="small"></ul>
+    <p class="small muted">The yellow lines are the pitch markings as the calibration sees them. They should sit on
+      the real lines everywhere, also far from your clicks. If they don't, add more points there (points along a
+      line help where there are no corners or box corners, e.g. along the near touchline).</p>
+    <ul id="fit-warnings" class="warn-list small"></ul>
+  </section>
+
+  <section class="card hidden" id="save-card">
+    <h2>4. Save</h2>
+    <div class="row">
+      <label>Name for this camera <input type="text" id="name" placeholder="e.g. home-stadium-cam" maxlength="50"></label>
+      <button type="button" id="save">Save calibration</button>
+    </div>
+    <p class="muted small">Saved on this computer in data/calib/ (not in git). It's then in the calibration list on
+      the home page; the GPU PC gets a copy automatically with each analysis.</p>
+    <p id="save-msg" class="small" role="status"></p>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+<script src="/static/calibrate.js"></script>
+<script>Cal.init();</script>
+</body>
+</html>

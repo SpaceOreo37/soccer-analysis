@@ -27,6 +27,12 @@ LINE = "#f2f2f2"
 DPI = 150
 
 
+def set_pitch_size(length: float, width: float) -> None:
+    """Pitch size for the drawings (from the calibration; default 105 x 68 m)."""
+    global L, W
+    L, W = float(length), float(width)
+
+
 def draw_pitch(ax, grass: str = GRASS, line: str = LINE) -> None:
     m = MARGIN_M
     ax.add_patch(Rectangle((-m, -m), L + 2 * m, W + 2 * m, color="#2f6328", zorder=0))
