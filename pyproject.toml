@@ -18,6 +18,8 @@ dependencies = [
     "numpy>=2.5.5",              # BSD-3-Clause
     "opencv-python>=5.1.0.95",   # video I/O, drawing (Apache-2.0)
     "matplotlib>=3.8",
+    "fastapi>=0.165",           # local web app API (MIT; + starlette BSD-3, opentelemetry-api Apache-2.0)
+    "uvicorn>=0.55",            # web server for the local app (BSD-3-Clause)
 ]
 
 [project.optional-dependencies]

@@ -43,6 +43,9 @@ def main() -> None:
     parser.add_argument("--device", default="auto", help="auto (cuda > mps > cpu), mps (Mac GPU), cuda (NVIDIA / AMD ROCm), or cpu")
     parser.add_argument("--run-name", help="default: rfdetr-<size>")
     parser.add_argument("--weights", type=Path, help="fine-tuned RF-DETR checkpoint (persons only, no ball)")
+    parser.add_argument("--person-threshold", type=float,
+                        help="person confidence for tracking (default: the detector's operating threshold; "
+                             "the fine-tuned model was tuned at 0.7)")
     parser.add_argument("--stages", default=",".join(DEFAULT_STAGES), help=f"comma-separated subset of {STAGES}")
     parser.add_argument("--max-frames", type=int, help="only the first N frames (smoke tests)")
     parser.add_argument("--tracker", default=DEFAULT_TRACKER, choices=sorted(TRACKERS),
@@ -95,7 +98,7 @@ def main() -> None:
         t = time.perf_counter()
         run_tracking(run_dir, pitch=args.pitch, tracker=args.tracker, tracker_args=args.tracker_args,
                      stitch=args.stitch, colour=args.colour, calib=args.calib, space=args.space,
-                     pitch_filter_args=args.pitch_filter_args)
+                     pitch_filter_args=args.pitch_filter_args, person_threshold=args.person_threshold)
         print(f"track:  {time.perf_counter() - t:.1f} s")
     if "render" in stages:
         t = time.perf_counter()

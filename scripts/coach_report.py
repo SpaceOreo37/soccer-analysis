@@ -67,6 +67,14 @@ def main() -> None:
         summary, check = ground_truth_check(tracks, appearance, boxes, summary, a.gt, a.frame_base, fps, info, a.calib)
     summary.write_csv(a.out / "tracks.csv")
     write_readme(a.out, a, summary, teams, check, fps, n_frames)
+    shown = summary.filter(pl.col("team").is_not_null() & (pl.col("seconds") >= 30))
+    (a.out / "summary.json").write_text(json.dumps({   # for the web app's results page
+        "name": a.name or a.run_dir.name, "minutes": round(minutes, 2), "fps": fps, "frames": n_frames,
+        "teams": {t: {**v, "rgb": [round(float(c), 3) for c in v["rgb"]]} for t, v in teams.items()},
+        "tracks": len(summary), "tracks_30s": len(shown), "reliable_30s": int(shown["reliable"].sum()),
+        "rules": {"min_coverage": coach.MIN_COVERAGE, "min_team_share": coach.MIN_TEAM_SHARE,
+                  "max_close": coach.MAX_CLOSE, "close_m": coach.CLOSE_M, "smooth_s": coach.SMOOTH_S},
+        "check": check}, indent=2) + "\n")
     print(json.dumps({"out": str(a.out), "teams": {t: v["name"] for t, v in teams.items()},
                       "tracks": len(summary), "reliable": int(summary["reliable"].sum()), "check": check}, indent=2))
 

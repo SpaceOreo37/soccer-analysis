@@ -42,7 +42,7 @@ from soccer_analysis.settings import REPO_ROOT, Settings, load_settings, resolve
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,60}$")
 JOBS_DIR = REPO_ROOT / "outputs" / "jobs"
 # Scripts that take --device (it's added automatically when missing).
-DEVICE_SCRIPTS = {"run_pipeline.py", "evaluate_mot.py", "extract_appearance.py", "train_detector.py", "check_gpu.py"}
+DEVICE_SCRIPTS = {"run_pipeline.py", "analyse_video.py", "evaluate_mot.py", "extract_appearance.py", "train_detector.py", "check_gpu.py"}
 
 
 class JobError(RuntimeError):
@@ -102,6 +102,8 @@ def default_fetch(script: str, args: list[str]) -> list[str]:
         if not arg_value(args, "--run-name"):
             run += "*"  # evaluate_mot adds -pitch / -<tracker> / -stitch to the default name
         return [f"outputs/eval/*/{run}/results-*", f"outputs/eval/*/{run}/config-*"]
+    if name == "analyse_video.py" and arg_value(args, "--name"):
+        return [f"outputs/analyses/{arg_value(args, '--name')}/*"]
     if name == "run_pipeline.py" and "--source" in args:
         run = arg_value(args, "--run-name") or f"rfdetr-{arg_value(args, '--size', 'medium')}"
         return [f"outputs/runs/{Path(arg_value(args, '--source')).stem}/{run}/*"]

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Analysis · Soccer analysis (local)</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header>
+  <p><a href="/">← All analyses</a></p>
+  <h1 id="title">Analysis</h1>
+  <p class="muted" id="subtitle"></p>
+</header>
+<main>
+  <section class="card" id="status-card">
+    <h2>Progress</h2>
+    <p><span class="badge" id="state">…</span> <span id="step"></span></p>
+    <div class="progress" id="bar" role="progressbar" aria-label="Analysis progress"><div></div></div>
+    <p class="error" id="error" role="alert"></p>
+    <details>
+      <summary>Log (last lines)</summary>
+      <pre id="log"></pre>
+    </details>
+  </section>
+
+  <div id="results" class="hidden">
+    <section class="card" id="notes-card">
+      <h2>About these results</h2>
+      <ul id="notes"></ul>
+    </section>
+
+    <section class="card hidden" id="radar-card">
+      <h2>Radar</h2>
+      <p class="muted">Top-down view of the tracked players, coloured by team.</p>
+      <video id="radar" controls preload="metadata"></video>
+    </section>
+
+    <section class="card hidden" id="annotated-card">
+      <h2>Tracked players</h2>
+      <video id="annotated" controls preload="metadata"></video>
+    </section>
+
+    <section class="card hidden" id="heatmaps-card">
+      <h2>Team heatmaps</h2>
+      <p class="muted">Where each team's outfield players spent their time. The most reliable output: it only
+        needs each box's shirt colour, not player IDs.</p>
+      <img id="heatmaps" alt="Heatmap per team">
+    </section>
+
+    <section class="card hidden" id="shape-card">
+      <h2>Team shape</h2>
+      <p class="muted">Each tracked player's average position. Hatched markers are flagged as unreliable.</p>
+      <img id="shape" alt="Average position of each tracked player, per team">
+    </section>
+
+    <section class="card hidden" id="distance-card">
+      <h2>Distance covered</h2>
+      <p class="muted">Per tracked player (track), not per real player: when two players swap IDs their numbers mix.
+        <strong>Hatched bars and ⚠ rows are not trustworthy.</strong></p>
+      <img id="distance" alt="Distance covered per tracked player">
+      <div class="teams" id="teams"></div>
+      <label class="inline small"><input type="checkbox" id="show-short"> Show tracks under 30 s</label>
+      <table class="list" id="tracks">
+        <thead><tr><th>Track</th><th>Team</th><th>On screen</th><th>Distance</th><th>Trust</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <details>
+        <summary>When is a track flagged?</summary>
+        <ul id="rules"></ul>
+      </details>
+    </section>
+  </div>
+</main>
+<script src="/static/app.js"></script>
+<script>Analysis.init();</script>
+</body>
+</html>

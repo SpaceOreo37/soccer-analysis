@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Soccer analysis (local)</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header>
+  <h1>Soccer analysis</h1>
+  <p class="muted">Private and local: this page and your videos stay on this computer.</p>
+</header>
+<main>
+  <section class="card">
+    <h2>New analysis</h2>
+    <form id="new">
+      <fieldset>
+        <legend>1. Video</legend>
+        <label>Choose a video file on this computer
+          <input type="file" id="file" accept="video/*">
+        </label>
+        <div class="progress hidden" id="upload-bar" role="progressbar" aria-label="Upload"><div></div></div>
+        <p class="muted small" id="upload-note"></p>
+        <label>or one that's already here
+          <select id="video"><option value="">(none)</option></select>
+        </label>
+      </fieldset>
+      <fieldset>
+        <legend>2. Pitch calibration</legend>
+        <label>Maps the camera image to the pitch. Needed for the radar, heatmaps, shape and distances.
+          <select id="calib"><option value="">None (players and tracks only)</option></select>
+        </label>
+        <p class="muted small">Calibrations exist only for the SoccerTrack fixed cameras so far. If the file name
+          contains a clip number (e.g. 128057), the matching one is picked automatically.</p>
+      </fieldset>
+      <fieldset>
+        <legend>3. Where to run it</legend>
+        <div id="backends"></div>
+        <label class="inline"><input type="checkbox" id="quick"> Quick test: only the first
+          <input type="number" id="max-frames" value="250" min="25" step="25" class="narrow"> frames</label>
+      </fieldset>
+      <button type="submit" id="start">Start analysis</button>
+      <p class="error" id="start-error" role="alert"></p>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Analyses</h2>
+    <table class="list">
+      <thead><tr><th>Name</th><th>Video</th><th>Where</th><th>Started</th><th>State</th></tr></thead>
+      <tbody id="analyses"><tr><td colspan="5" class="muted">Loading…</td></tr></tbody>
+    </table>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+<script>Home.init();</script>
+</body>
+</html>
