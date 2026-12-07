@@ -108,6 +108,7 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   radar.py             radar view: top-down pitch video of positions in metres
   teams.py             team split from shirt colours (no labels): per track and per box (3 s window); keepers
   coach.py             coach numbers: team heatmaps, distance per track (1 s smoothing), reliability flags
+  team_metrics.py      ID-free team metrics per frame/second: position, defensive line, width, depth, area, line gaps
   coach_plots.py       coach images (matplotlib): heatmaps.png, shape.png, distance.png
   settings.py          machine-specific settings from configs/local.toml (backend local|remote, device, [remote])
   jobs.py              background jobs with one interface: LocalBackend (this machine) / RemoteBackend (SSH worker)
@@ -127,6 +128,7 @@ scripts/               runnable entry points
   evaluate_mot.py      score the pipeline on MOT-labelled clips (SoccerTrack v2), on the GPU worker
   jobs.py              background jobs on the configured backend (local default, or --backend remote)
   web.py               start the local web app: http://127.0.0.1:8765
+  team_metrics.py      team metrics charts (PNG) + CSV/JSON for one tracked run (Mac, seconds); --gt adds a label check
   check_calibration_tool.py  calibration tool vs SoccerTrack's calibrations (hand + simulated clicks) and a simulated camera
   analyse_video.py     one video -> outputs/analyses/<name>/ (detect/colour/track; with a calibration also
                        coach outputs + radar); what the web app runs as a job, on either backend
@@ -577,6 +579,11 @@ belong on the Windows/AMD PC.
   - ✅ **First coach outputs** (2026-12-04, M7, Mac): team heatmaps, average shape, distance per
     tracked player with reliability flags (`scripts/coach_report.py`, `outputs/coach/<clip>/`).
     Teams are right for 97% of boxes; only 2 of 33 tracks are trustworthy per player (ID swaps).
+  - **Priority change (owner, 2026-12-07): team-level product first.** Player-level work (ID
+    correction, per-player stats) is on hold. Step 1 ✅ (2026-12-07): ID-free team metrics
+    (`scripts/team_metrics.py`, `outputs/team/<clip>/`): position, defensive line, width, depth,
+    area, distance between lines, per second, checked against labels on M7. Next: a Team report
+    page in the web app.
   - ✅ **Tested on SoccerTrack v2** with an evaluation script (2026-11-30): "before training"
     baseline test HOTA 19.3 (see `docs/eval-results.md`).
   - ✅ **Windows/AMD PC set up as a remote GPU worker** (2026-11-30; see "Remote GPU worker").

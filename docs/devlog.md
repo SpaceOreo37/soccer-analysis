@@ -1190,3 +1190,57 @@ Also: pitch size from the calibration now reaches the coach plots, team sides an
 calibration alone (`{"calib_only": true}`). Regression check: coach outputs for the 4-minute M7
 run are byte-identical before/after. Bug found: starting an analysis with an own calibration
 crashed (outline lookup assumed `configs/calib/`); fixed.
+
+## 2026-12-07: Team metrics without player IDs (step 1 of the team-level product)
+
+**Owner's decision:** player-level work (ID correction, per-player stats) is on hold; build a full
+team-level product first. Step 1 (this entry): team metrics that don't need player IDs. The Team
+report page in the web app is next.
+
+**Why no IDs:** on M7 only 2 of 33 long tracks stay one player (ID swaps), but 97% of boxes get the
+right team from shirt colour. So each frame is measured on its own: take every box with a team
+(`teams.box_teams`; goalkeepers and odd shirts left out), use its foot point in metres, compute the
+team's numbers. A swapped ID changes nothing.
+
+**Metrics** (`src/soccer_analysis/team_metrics.py`; measured every 0.2 s, one median per second,
+charts show a 5 s average; distances "from own goal" so both teams read the same way):
+- team position: the team centre's distance from its own goal line;
+- defensive line height: mean distance of the back line from its own goal;
+- width (across the pitch) and depth (along it): widest minus narrowest outfield player;
+- compactness: area inside the team's outline (convex hull), smaller = more compact;
+- distance between lines: back line to midfield, midfield to attack. The lines come from splitting
+  the players (sorted by distance from their goal) into the three tightest groups, trying every
+  split (back line and midfield 2+ players, attack 1+). No formation needed, but a full-back who
+  pushes up counts as midfield.
+- A team is measured only when 7+ of its 10 outfield players are on screen (here 95-97% of seconds).
+
+**Check against the labels (M7, 4 min, test clip; used only for checking, nothing tuned on it).**
+Same metrics from the labelled players' positions (same calibration, so this measures detection
+and team errors, not calibration error), compared on the 5 s averages the charts show:
+
+| Metric | typical error | 90% within | clip average ours / truth (team A, team B) |
+|---|---|---|---|
+| team position | 0.2 m | 1.7 m | 47.2 / 47.4 m, 49.7 / 49.7 m |
+| defensive line | 0.1 m | 0.8 m | 34.2 / 34.1 m, 38.4 / 38.4 m |
+| depth | 0.1 m | 1.7 m | 35.3 / 35.7 m, 31.1 / 31.5 m |
+| back line to midfield | 0.2 m | 1.9 m | 15.3 / 15.4 m, 12.2 / 12.3 m |
+| midfield to attack | 0.1 m | 2.1 m | 13.5 / 14.0 m, 13.8 / 13.8 m |
+| width | 0.3 m | **9.6 m** | 34.5 / 37.2 m, 37.4 / 35.5 m |
+| area | 11 m² | **152 m²** | 809 / 875 m², 775 / 761 m² |
+
+(Averages compared over the same seconds: ours skips seconds with < 7 players seen.)
+
+What I learned:
+- Averages-based numbers (position, defensive line, line gaps) are robust: one missing or wrong
+  player moves a mean only a little.
+- Extremes-based numbers (width, area) are fragile: they depend on the single widest player. Two
+  failure kinds are visible in `width.png`: a box given the wrong team far from its real team
+  (team B jumps to 63 m wide for a few seconds at 0:12), and a missed wide player (team A during
+  the crowded set piece around 2:20-2:40, where everyone except one white player is in the box).
+- My first comparison of clip averages was unfair (3 m apart) because truth included the seconds
+  ours skips; comparing over the same seconds fixed it.
+- Possible next fixes for width/area: drop a player far from all teammates when only one box says
+  so, or use the second-widest player; decide after seeing the team's own footage.
+
+Outputs (gitignored): `outputs/team/128057/overview.png` (all charts), one PNG per metric,
+`team_metrics.csv` (per second), `team_metrics.json` (averages + check). Runs in ~4 s on the Mac.
