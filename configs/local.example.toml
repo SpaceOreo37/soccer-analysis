@@ -28,3 +28,13 @@ wsl_repo = "/root/soccer-analysis"    # the repo clone inside that distro
 # real names, usernames, email address, PC names. The values of [remote] host / user / repo
 # are always blocked too.
 never_commit = []
+
+[report]
+# Optional: reword the Team report's rule-based notes with an LLM (src/soccer_analysis/report_llm.py).
+# Off by default. Any server with an OpenAI-style /chat/completions endpoint works, e.g. a local
+# Ollama / llama.cpp / LM Studio (no account needed). A key, if needed, goes in an ENVIRONMENT
+# VARIABLE: put only that variable's NAME here, never the key itself.
+llm = "off"                              # "off" or "openai-compatible"
+# url = "http://127.0.0.1:11434/v1"
+# model = "llama3.1:8b"
+# api_key_env = ""

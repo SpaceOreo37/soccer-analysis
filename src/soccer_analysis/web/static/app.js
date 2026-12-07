@@ -209,6 +209,10 @@ const Analysis = {
       notes.append(el("li", `${s.reliable_shown} of ${s.tracks_shown} tracks on screen for ${Math.round(s.min_seconds)} s or more pass all reliability checks; ` +
         "the others are marked as unreliable below (hatched / ⚠)."));
     }
+    if (files.team_report) {
+      $("#team-link").classList.remove("hidden");
+      $("#team-link a").href = `/analysis/${encodeURIComponent(this.name)}/team`;
+    }
     for (const [key, card] of [["radar", "#radar-card"], ["annotated", "#annotated-card"]]) {
       if (files[key]) { $(card).classList.remove("hidden"); $(`#${key}`).src = url(files[key]); }
     }

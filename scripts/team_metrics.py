@@ -73,6 +73,8 @@ def main() -> None:
 
     a.out.mkdir(parents=True, exist_ok=True)
     ps.write_csv(a.out / "team_metrics.csv")
+    if truth is not None:   # for checking the team report's notes (scripts/team_report.py --truth)
+        truth.write_csv(a.out / "team_metrics_truth.csv")
     summary = {"name": a.name or a.run_dir.name, "fps": fps, "pitch_size": [length, width], "teams": teams,
                "averages": tm.summarise(ps), "metrics": {k: {"title": v[0], "unit": v[1], "about": v[2]}
                                                          for k, v in tm.METRICS.items()},

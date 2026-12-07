@@ -1244,3 +1244,59 @@ What I learned:
 
 Outputs (gitignored): `outputs/team/128057/overview.png` (all charts), one PNG per metric,
 `team_metrics.csv` (per second), `team_metrics.json` (averages + check). Runs in ~4 s on the Mac.
+
+## 2026-12-07 (later): Team report page (step 2 of the team-level product)
+
+**What:** `/analysis/<name>/team` in the web app (link "Team report" on each results page):
+plain-language coaching notes from the team metrics, each with ▶ time buttons that jump the
+analysed video to that moment (2 s early), with the radar beside it in step. Owner's rules:
+notes state only what the numbers support; an LLM is optional and configurable, rule-based is
+the default; no API keys in the repo.
+
+**How the notes are made** (`src/soccer_analysis/team_report.py`): fixed sentences filled with
+measured numbers, no causes, no advice ("you judge why in the video"). Kinds:
+- summary per team (centre, back line, depth, gaps between lines; furthest-up/deepest moments);
+  width and area only as averages, marked "less certain" and worded "give or take a few metres";
+- the two teams compared (only if averages differ by 3+ m);
+- situations lasting 8+ s on the 5 s average: defending deep (back line < 25 m from own goal),
+  high line (> 45 m), big gap between lines (> 20 m), stretched (> 50 m deep), compact (< 30 m);
+- fast shifts: the team centre moving 25+ m within 10 s;
+- at most 3 per kind and team (longest/biggest).
+Thresholds are coaching rules of thumb, fixed in code (`RULES`) before looking at the notes, not
+tuned on the test clip; the page lists them under "How the notes are made".
+
+**Every note carries a checkable claim** (e.g. `{"type": "episode", "metric": "def_line_m",
+"op": "<", "value": 25, "start": 114, "end": 156}`), so `verify()` can re-test it on other data.
+
+**Test on M7 (test clip, 4 min; only used for checking).** The 4-min video is only on the PC (asleep
+today), so I made the analysis from the existing tracked run (`analyse_video.py --reuse-run ...
+--register`, 38 s on the Mac) and re-tested every note on the labelled positions:
+**28 of 29 notes hold.** The one that doesn't: "Team A furthest up: 90 m at 2:41"; the labels say
+95 m at that moment (a crowded set piece, players hidden behind each other). It's shown on the page
+as "✗ not on labels". Two lessons on the way:
+- my first check said 26/29 because it compared our averages with truth averages over *all*
+  seconds, while ours skip seconds with < 7 players seen (same mistake as yesterday, now built
+  into `verify(ps_ours=...)`);
+- width/area averages are 2-3 m off, which is why they're "less certain"; the note now says how
+  precise it is and is checked at that precision (4 m / 15%).
+
+**Video links tested in a real (headless) Chrome:** a scratch copy of the analysis pointed at the
+first 30 s of M7 (checked to line up with the 4-min run by drawing its boxes on a frame). Clicking
+"▶ 0:11 peak" jumped the real video to 0:09 and the radar with it (both at ~0:11 after 2.5 s of
+play); "▶ 0:26 start" likewise; on the 4-min analysis the buttons drive the radar (2:41 shows
+the play crowded into the left box, as the note says). The page confirms each jump from the
+video's own position ("Video at 0:09"). Driven with a tiny stdlib WebSocket client for Chrome's
+debugging protocol (scratch only, no new package).
+
+**Optional LLM** (`report_llm.py`; `[report]` in configs/local.toml, off by default; example in
+`configs/local.example.toml`): any OpenAI-style endpoint, e.g. a local Ollama (no account); a
+key only via an environment variable whose *name* is configured. The LLM sees only the finished
+notes; a rewording is kept only if it has exactly the same numbers and times and isn't much
+longer; the rule-based text is always one click away. Tested with a fake local server: a
+rewording that added "after 90 minutes" and one that dropped its times were rejected, 27/29
+kept, the key arrived as a header, results cached. Limitation: an invented claim without a
+number can't be caught mechanically; the prompt forbids it and the original stays visible.
+No real LLM tested (none installed; the owner's "no cloud accounts" rule stands).
+
+Also: `#t=SECONDS` links open the report at a moment; team metrics + report are now made by every
+calibrated analysis (step 2 of analyse_video.py).

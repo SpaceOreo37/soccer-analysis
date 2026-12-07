@@ -108,12 +108,14 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   radar.py             radar view: top-down pitch video of positions in metres
   teams.py             team split from shirt colours (no labels): per track and per box (3 s window); keepers
   coach.py             coach numbers: team heatmaps, distance per track (1 s smoothing), reliability flags
+  team_report.py       Team report: rule-based coaching notes from the team metrics, checkable claims, verify()
+  report_llm.py        optional LLM rewording of the notes (OFF by default; [report] in local.toml; number guard)
   team_metrics.py      ID-free team metrics per frame/second: position, defensive line, width, depth, area, line gaps
   coach_plots.py       coach images (matplotlib): heatmaps.png, shape.png, distance.png
   settings.py          machine-specific settings from configs/local.toml (backend local|remote, device, [remote])
   jobs.py              background jobs with one interface: LocalBackend (this machine) / RemoteBackend (SSH worker)
   job_runner.py        runs one local background job (local twin of scripts/job_runner.ps1)
-  web/                 local web app: app.py (FastAPI API, 127.0.0.1 only) + static/ (index, analysis, calibrate pages; app.js, calibrate.js, app.css)
+  web/                 local web app: app.py (FastAPI API, 127.0.0.1 only) + static/ (index, analysis, calibrate, team pages; app.js, calibrate.js, team.js, app.css)
 configs/local.example.toml  template for configs/local.toml (gitignored: real host, paths, never_commit words)
 configs/pitch/         pitch outlines (JSON polygons, committed): soccertrack-v2/<seq>.json from the dataset's
                        keypoints (scripts/pitch_from_keypoints.py); soccertrack-v2-hand/ = hand-marked (2 clips)
@@ -128,6 +130,7 @@ scripts/               runnable entry points
   evaluate_mot.py      score the pipeline on MOT-labelled clips (SoccerTrack v2), on the GPU worker
   jobs.py              background jobs on the configured backend (local default, or --backend remote)
   web.py               start the local web app: http://127.0.0.1:8765
+  team_report.py       team_report.json/.md for an analysis folder; --truth checks notes, --llm rewords
   team_metrics.py      team metrics charts (PNG) + CSV/JSON for one tracked run (Mac, seconds); --gt adds a label check
   check_calibration_tool.py  calibration tool vs SoccerTrack's calibrations (hand + simulated clicks) and a simulated camera
   analyse_video.py     one video -> outputs/analyses/<name>/ (detect/colour/track; with a calibration also
@@ -340,6 +343,18 @@ distance chart + per-track table with the reliability flags (hatched / ⚠ + rea
 `outputs/web/analyses/<name>.json`; results: `outputs/analyses/<name>/`. The fine-tuned detector
 is used when its weights exist on the machine running the job (else the pretrained one, noted).
 Tested 2026-12-06 on a 30 s M7 clip on the remote worker (125 s) and the 20 s clip locally.
+**Team report (`/analysis/<name>/team`, 2026-12-07):** rule-based coaching notes from the team
+metrics (summary per team, the teams compared, situations that lasted 8+ s: deep/high line, big
+gaps between lines, stretched/compact, fast shifts), each with ▶ time buttons that jump the
+analysed video there (2 s early; `#t=SECONDS` links too), the radar in step beside it. If the video
+isn't on this computer the buttons play the radar. Notes are fixed sentences with measured
+numbers and a machine-checkable `claim`; no causes or advice. Width/area: averages only, "less
+certain". Labelled clips: `team_metrics_truth.csv` in the folder → every note marked holds / not.
+Optional LLM rewording: `[report]` in configs/local.toml (off by default, key only via an env var
+name); a rewording is kept only with exactly the same numbers/times, the rule text stays visible.
+Made by analyse_video.py (step 2) for every calibrated analysis; old analyses need re-running.
+`analyse_video.py --reuse-run DIR --register` makes a web analysis from an earlier tracked run
+(test: `M7-full-128057`, the 4-min M7 run; its video is only on the PC).
 **Open the server only to test, then stop it** (owner, 2026-12-06: no idle resource use).
 
 **Calibration tool (`/calibrate`, fixed cameras; 2026-12-06):** show a frame of a video, click
@@ -582,8 +597,8 @@ belong on the Windows/AMD PC.
   - **Priority change (owner, 2026-12-07): team-level product first.** Player-level work (ID
     correction, per-player stats) is on hold. Step 1 ✅ (2026-12-07): ID-free team metrics
     (`scripts/team_metrics.py`, `outputs/team/<clip>/`): position, defensive line, width, depth,
-    area, distance between lines, per second, checked against labels on M7. Next: a Team report
-    page in the web app.
+    area, distance between lines, per second, checked against labels on M7. Step 2 ✅ (2026-12-07):
+    Team report page (rule-based notes + video moments; optional LLM rewording, off by default).
   - ✅ **Tested on SoccerTrack v2** with an evaluation script (2026-11-30): "before training"
     baseline test HOTA 19.3 (see `docs/eval-results.md`).
   - ✅ **Windows/AMD PC set up as a remote GPU worker** (2026-11-30; see "Remote GPU worker").

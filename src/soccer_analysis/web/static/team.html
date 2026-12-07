@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Team report · Soccer analysis (local)</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="wide">
+  <p><a id="back" href="/">← Back to the analysis</a></p>
+  <h1>Team report</h1>
+  <p class="muted" id="subtitle"></p>
+</header>
+<main class="wide">
+  <p class="error" id="error" role="alert"></p>
+  <div class="team-grid hidden" id="report">
+    <div>
+      <section class="card">
+        <h2>Coaching notes</h2>
+        <p class="small muted">Each note says only what the measured numbers show, with the moments to watch.
+          Click a time to jump the video there (it starts 2 s before). No player IDs are used: every player's team
+          comes from their shirt colour.</p>
+        <p class="notice small" id="truth"></p>
+        <div class="row small">
+          <span class="filters" id="filters" role="group" aria-label="Show notes for"></span>
+          <span id="llm-box"></span>
+        </div>
+        <p class="small" id="llm-msg" role="status"></p>
+        <div id="notes"></div>
+      </section>
+      <section class="card">
+        <h2>Charts</h2>
+        <p class="small muted">The numbers behind the notes, over the whole clip. Thin dots: each second; thick
+          line: 5-second average<span id="dashed-note"></span>.</p>
+        <img id="overview" alt="Team metrics over time: position, defensive line, width, depth, compactness, gaps between lines">
+        <p class="small" id="chart-links"></p>
+      </section>
+      <section class="card">
+        <h2>How the notes are made</h2>
+        <ul class="small" id="how"></ul>
+      </section>
+    </div>
+    <div class="side">
+      <section class="card">
+        <h2 id="player-title">Video</h2>
+        <p class="notice small" id="video-note"></p>
+        <video id="video" controls preload="metadata" class="hidden"></video>
+        <p class="small muted" id="radar-caption">Radar: the same moment from above (tracked players in metres).</p>
+        <video id="radar" controls preload="metadata" muted class="hidden"></video>
+        <p class="small" id="now"></p>
+      </section>
+    </div>
+  </div>
+</main>
+<script src="/static/app.js"></script>
+<script src="/static/team.js"></script>
+<script>Team.init();</script>
+</body>
+</html>

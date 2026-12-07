@@ -96,3 +96,18 @@ input[type=text], input[type=number] { padding: 6px; border-radius: 6px; border:
 .warn-list li { color: var(--warn); }
 @media (max-width: 900px) { .calib-grid { grid-template-columns: 1fr; } .side { position: static; } }
 .badge.unreachable { background: var(--warn-bg); color: var(--warn); }
+
+/* team report */
+.team-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 46%); gap: 16px; align-items: start; }
+.team-grid .side { position: sticky; top: 8px; }
+@media (max-width: 1000px) { .team-grid { grid-template-columns: 1fr; } .team-grid .side { position: static; order: -1; } }
+.note { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+.note.uncertain { border-style: dashed; }
+.note p { margin: 6px 0; }
+.note-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.times { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.filters { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+button.on { background: var(--accent); color: var(--accent-text); }
+.badge.warn { background: var(--warn-bg); color: var(--warn); }
+h3 { margin: 16px 0 4px; font-size: 1rem; }
+.team-link { font-size: 1.05rem; font-weight: 600; }

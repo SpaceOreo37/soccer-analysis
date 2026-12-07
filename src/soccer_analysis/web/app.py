@@ -16,6 +16,11 @@ fetched back when the job finishes). Each analysis = one job running scripts/ana
     GET  /api/analyses/{name}/files/{f}   result files (images, videos, csv)
     GET  /api/worker                      is the remote GPU worker reachable right now? (cached briefly)
 
+Team report (/analysis/{name}/team; team_report.py, report_llm.py):
+    GET  /api/analyses/{name}/team-report      rule-based notes from the team metrics (+ label check if any)
+    POST /api/analyses/{name}/team-report/llm  optional: reword the notes with the LLM from [report] (off by default)
+    GET  /api/analyses/{name}/video            the analysed video (for the notes' timestamp links), if on this computer
+
 Pitch calibration tool (/calibrate; fixed cameras, see calibrate.py):
     GET  /api/video-info?video=           size, fps, length
     GET  /api/frame?video=&t=             one frame as JPEG
@@ -42,7 +47,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from soccer_analysis import calibrate
+from soccer_analysis import calibrate, report_llm, team_report
 from soccer_analysis.jobs import UNREACHABLE, JobError, JobStatus, WorkerUnreachable, get_backend
 from soccer_analysis.landmarks import landmarks, lines, pitch_lines
 from soccer_analysis.settings import REPO_ROOT, ConfigError, load_settings
@@ -219,6 +224,11 @@ def calibrate_page() -> FileResponse:
 @app.get("/analysis/{name}")
 def analysis_page(name: str) -> FileResponse:
     return FileResponse(STATIC / "analysis.html")
+
+
+@app.get("/analysis/{name}/team")
+def team_page(name: str) -> FileResponse:
+    return FileResponse(STATIC / "team.html")
 
 
 # ---------------------------------------------------------------------------------------- API
@@ -493,3 +503,72 @@ def calib_saved_frame(name: str) -> FileResponse:
     if not jpg.is_file():
         raise HTTPException(404, "no frame saved")
     return FileResponse(jpg, headers={"Cache-Control": "no-store"})
+
+
+# ------------------------------------------------------------------------------- team report
+def _source_video(rec: dict) -> Path | None:
+    """The analysed video, if it's on this computer (inside data/)."""
+    p = (REPO_ROOT / rec.get("video", "")).resolve()
+    ok = p.is_relative_to((REPO_ROOT / "data").resolve()) and p.suffix.lower() in VIDEO_EXT and p.is_file()
+    return p if ok else None
+
+
+@app.get("/api/analyses/{name}/team-report")
+def get_team_report(name: str) -> dict:
+    import polars as pl
+
+    rec = _read_record(name)
+    d = ANALYSES / name
+    if not (d / "team_metrics.csv").exists():
+        reason = ("This analysis has no team metrics: it was made without a pitch calibration, or before the "
+                  "Team report existed (analyse the video again).")
+        return {"available": False, "reason": reason}
+    meta = json.loads((d / "team_metrics.json").read_text())
+    ps = pl.read_csv(d / "team_metrics.csv")
+    notes = team_report.build(ps, meta["teams"])     # built fresh: cheap, and always the current rules
+    out = {"available": True, "name": name, "teams": meta["teams"], "averages": meta["averages"],
+           "metrics": meta["metrics"], "rules": team_report.RULES, "notes": notes,
+           "charts": sorted(p.name for p in d.glob("*.png") if p.stem in
+                            {"overview", *(k.rsplit("_", 1)[0] for k in meta["metrics"])}),
+           "video": {"available": _source_video(rec) is not None, "path": rec.get("video")},
+           "radar": (d / "radar.mp4").exists(), "truth_check": None, "llm": None}
+    if (d / "team_metrics_truth.csv").exists():   # labelled clips: every note re-tested on the labels
+        team_report.verify(notes, pl.read_csv(d / "team_metrics_truth.csv"), ps_ours=ps)
+        out["truth_check"] = {"notes": len(notes), "hold": sum(n["truth"]["holds"] for n in notes)}
+    try:
+        cfg = report_llm.llm_settings()
+        out["llm"] = {"configured": cfg is not None, "model": cfg["model"] if cfg else None}
+    except report_llm.LLMError as e:
+        out["llm"] = {"configured": False, "error": str(e)}
+    cached = d / "team_report_llm.json"
+    if cached.exists() and cached.stat().st_mtime >= (d / "team_metrics.csv").stat().st_mtime:
+        old = json.loads(cached.read_text())
+        by_id = {n["id"]: n.get("llm") for n in old["notes"]}
+        if [n["text"] for n in old["notes"]] == [n["text"] for n in notes]:   # same notes as now
+            for n in notes:
+                n["llm"] = by_id.get(n["id"])
+    return out
+
+
+@app.post("/api/analyses/{name}/team-report/llm")
+def reword_team_report(name: str) -> dict:
+    rep = get_team_report(name)
+    if not rep["available"]:
+        raise HTTPException(400, rep["reason"])
+    try:
+        cfg = report_llm.llm_settings()
+        if cfg is None:
+            raise HTTPException(400, "No LLM configured (optional): see [report] in src/soccer_analysis/report_llm.py.")
+        notes = report_llm.reword([{k: v for k, v in n.items() if k != "llm"} for n in rep["notes"]], cfg)
+    except report_llm.LLMError as e:
+        raise HTTPException(502, str(e))
+    (ANALYSES / name / "team_report_llm.json").write_text(json.dumps({"model": cfg["model"], "notes": notes}, indent=2) + "\n")
+    return {"notes": notes, "kept": sum(n["llm"]["kept"] for n in notes), "model": cfg["model"]}
+
+
+@app.get("/api/analyses/{name}/video")
+def source_video(name: str) -> FileResponse:
+    p = _source_video(_read_record(name))
+    if p is None:
+        raise HTTPException(404, "the analysed video isn't on this computer")
+    return FileResponse(p)   # supports Range requests, so the browser can jump to any time

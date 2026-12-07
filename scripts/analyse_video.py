@@ -10,10 +10,14 @@ Steps (printed as "[step k/n] ..." so the web app can show progress):
      With a calibration but no outline (own cameras), people off the pitch are dropped using the
      calibration (pitch filter in metres, {"calib_only": true}).
   2. with a pitch calibration: coach_report.py (team heatmaps, average shape, distance per
-     track + reliability flags) and render_radar.py (top-down radar video);
+     track + reliability flags), team_metrics.py + team_report.py (team metrics without player
+     IDs and the rule-based Team report notes) and render_radar.py (top-down radar video);
      without one: the annotated video only (positions on the pitch need a calibration).
   3. outputs/analyses/<name>/analysis.json: what was made, with which settings, and notes.
 Results: outputs/analyses/<name>/ (small files; `fetch` copies them back from the worker).
+
+--reuse-run DIR skips step 1 and uses an earlier tracked run (e.g. a labelled SoccerTrack clip
+tracked for evaluation); --register also lists the analysis in the web app (as a finished local job).
 """
 
 from __future__ import annotations
@@ -55,6 +59,8 @@ def main() -> None:
     p.add_argument("--max-frames", type=int, help="only the first N frames (quick tests)")
     p.add_argument("--radar-seconds", type=float, default=0, help="radar video length (0 = the whole clip)")
     p.add_argument("--device", default="auto")
+    p.add_argument("--reuse-run", type=Path, help="skip detection/tracking: use this tracked run folder")
+    p.add_argument("--register", action="store_true", help="also list it in the web app (finished local job)")
     a = p.parse_args()
 
     t0 = time.perf_counter()
@@ -64,11 +70,19 @@ def main() -> None:
     out.mkdir(parents=True)
     run_name = f"web-{a.name}"
     run_dir = REPO_ROOT / "outputs" / "runs" / a.source.stem / run_name
+    if a.reuse_run:
+        run_dir = (REPO_ROOT / a.reuse_run).resolve()
+        if not (run_dir / "tracks.parquet").exists():
+            sys.exit(f"no tracks.parquet in {a.reuse_run}")
     notes: list[str] = []
     n = 3 if a.calib else 2
 
     weights = None
-    if a.detector in ("auto", "fine-tuned"):
+    if a.reuse_run:
+        detect = json.loads((run_dir / "detect.json").read_text())["detector"]
+        weights = detect.get("fine_tuned")
+        notes.append(f"Made from an earlier tracked run ({a.reuse_run.as_posix()}), not re-detected.")
+    elif a.detector in ("auto", "fine-tuned"):
         if (REPO_ROOT / FINE_TUNED).exists():
             weights = FINE_TUNED
         elif a.detector == "fine-tuned":
@@ -77,7 +91,7 @@ def main() -> None:
             notes.append("Fine-tuned weights not found on this machine: used the pretrained detector "
                          "(more false boxes, fewer far-side players).")
 
-    step(1, n, "detect players, shirt colours, track")
+    step(1, n, "detect players, shirt colours, track" + (" (reused)" if a.reuse_run else ""))
     cmd = ["scripts/run_pipeline.py", "--source", a.source, "--run-name", run_name,
            "--stages", "detect,appearance,track", "--device", a.device]
     if weights:
@@ -90,7 +104,8 @@ def main() -> None:
         cmd += ["--pitch-filter-args", json.dumps({"calib_only": True})]
     if a.max_frames:
         cmd += ["--max-frames", a.max_frames]
-    run(cmd)
+    if not a.reuse_run:
+        run(cmd)
 
     made = {}
     if a.calib:
@@ -98,6 +113,9 @@ def main() -> None:
         run(["scripts/coach_report.py", "--run-dir", run_dir, "--out", out, "--name", a.source.stem])
         made.update(heatmaps="heatmaps.png", shape="shape.png", distance="distance.png", tracks="tracks.csv",
                     summary="summary.json", readme="README.md")
+        run(["scripts/team_metrics.py", "--run-dir", run_dir, "--out", out, "--name", a.source.stem])
+        run(["scripts/team_report.py", "--dir", out])
+        made.update(team_metrics="team_metrics.json", team_charts="overview.png", team_report="team_report.json")
         step(3, n, "radar video")
         fps = json.loads((run_dir / "detect.json").read_text())["video"]["fps"]
         frames = json.loads((run_dir / "detect.json").read_text())["video"]["frames_processed"]
@@ -119,6 +137,15 @@ def main() -> None:
         "detector": "fine-tuned (SoccerTrack, 30 epochs), person threshold 0.7" if weights else "pretrained RF-DETR Medium",
         "calibration": a.calib.as_posix() if a.calib else None, "pitch_outline": a.pitch.as_posix() if a.pitch else None,
         "max_frames": a.max_frames, "files": made, "notes": notes}, indent=2) + "\n")
+    if a.register:   # list it in the web app like a finished local analysis
+        rec = REPO_ROOT / "outputs" / "web" / "analyses" / f"{a.name}.json"
+        rec.parent.mkdir(parents=True, exist_ok=True)
+        rec.write_text(json.dumps({
+            "name": a.name, "video": a.source.as_posix(), "backend": "local",
+            "calib": a.calib.as_posix() if a.calib else None, "pitch": a.pitch.as_posix() if a.pitch else None,
+            "max_frames": a.max_frames, "created": datetime.now().isoformat(timespec="seconds"),
+            "phase": "done", "error": None, "notes": []}, indent=2) + "\n")
+        (out / "job-log.txt").write_text("(made with analyse_video.py --register; no job log)\n")
     print(f"done in {time.perf_counter() - t0:.0f} s -> {out}")
 
 
