@@ -178,7 +178,7 @@ const Analysis = {
     for (const n of a.notes || []) notes.append(el("li", n));
     if (res.summary) {
       const s = res.summary;
-      notes.append(el("li", `${s.reliable_30s} of ${s.tracks_30s} tracks on screen for 30 s or more pass all reliability checks; ` +
+      notes.append(el("li", `${s.reliable_shown} of ${s.tracks_shown} tracks on screen for ${Math.round(s.min_seconds)} s or more pass all reliability checks; ` +
         "the others are marked as unreliable below (hatched / ⚠)."));
     }
     for (const [key, card] of [["radar", "#radar-card"], ["annotated", "#annotated-card"]]) {
@@ -208,7 +208,8 @@ const Analysis = {
     const tbody = $("#tracks tbody"); tbody.replaceChildren();
     const all = $("#show-short").checked;
     const teams = (res.summary || {}).teams || {};
-    const rows = res.tracks.filter((t) => t.team && (all || Number(t.seconds) >= 30))
+    const minS = (res.summary || {}).min_seconds ?? 30;
+    const rows = res.tracks.filter((t) => t.team && (all || Number(t.seconds) >= minS))
       .sort((x, y) => Number(y.distance_m) - Number(x.distance_m));
     for (const t of rows) {
       const ok = t.reliable === "true";

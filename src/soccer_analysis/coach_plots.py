@@ -103,7 +103,7 @@ def plot_shape(summary: pl.DataFrame, teams: dict, out: Path, subtitle: str, min
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.01), ncol=2, fontsize=9, frameon=False)
     ax.set_title("Average team shape: each player's average position (numbers = track IDs)", fontsize=13)
     hidden = len(summary.filter(pl.col("team").is_not_null())) - len(shown)
-    fig.text(0.5, 0.015, f"{subtitle}  |  bigger dot = longer on screen; {hidden} short tracks (< {min_coverage * 4:.0f} min) "
+    fig.text(0.5, 0.015, f"{subtitle}  |  bigger dot = longer on screen; {hidden} short tracks (< {min_coverage:.0%} of the clip) "
              "not shown", ha="center", fontsize=8.5, color="#444")
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(out, dpi=DPI)

@@ -54,24 +54,26 @@ def main() -> None:
 
     a.out.mkdir(parents=True, exist_ok=True)
     minutes = n_frames / fps / 60
+    # tracks shorter than this are left out of the distance chart/table: 30 s, or half of a short clip
+    min_seconds = min(30.0, 0.5 * n_frames / fps)
     subtitle = f"{a.name or a.run_dir.name}, {int(minutes)}:{round(minutes % 1 * 60):02d} of play"
     grids = {}
     for t in ("A", "B"):
         grids[t], extent = coach.team_heatmap(boxes, t)
     coach_plots.plot_heatmaps(grids, extent, teams, a.out / "heatmaps.png", subtitle)
     coach_plots.plot_shape(summary, teams, a.out / "shape.png", subtitle)
-    coach_plots.plot_distances(summary, teams, a.out / "distance.png", subtitle)
+    coach_plots.plot_distances(summary, teams, a.out / "distance.png", subtitle, min_seconds=min_seconds)
 
     check = None
     if a.gt:
         summary, check = ground_truth_check(tracks, appearance, boxes, summary, a.gt, a.frame_base, fps, info, a.calib)
     summary.write_csv(a.out / "tracks.csv")
-    write_readme(a.out, a, summary, teams, check, fps, n_frames)
-    shown = summary.filter(pl.col("team").is_not_null() & (pl.col("seconds") >= 30))
+    write_readme(a.out, a, summary, teams, check, fps, n_frames, min_seconds)
+    shown = summary.filter(pl.col("team").is_not_null() & (pl.col("seconds") >= min_seconds))
     (a.out / "summary.json").write_text(json.dumps({   # for the web app's results page
         "name": a.name or a.run_dir.name, "minutes": round(minutes, 2), "fps": fps, "frames": n_frames,
         "teams": {t: {**v, "rgb": [round(float(c), 3) for c in v["rgb"]]} for t, v in teams.items()},
-        "tracks": len(summary), "tracks_30s": len(shown), "reliable_30s": int(shown["reliable"].sum()),
+        "tracks": len(summary), "min_seconds": min_seconds, "tracks_shown": len(shown), "reliable_shown": int(shown["reliable"].sum()),
         "rules": {"min_coverage": coach.MIN_COVERAGE, "min_team_share": coach.MIN_TEAM_SHARE,
                   "max_close": coach.MAX_CLOSE, "close_m": coach.CLOSE_M, "smooth_s": coach.SMOOTH_S},
         "check": check}, indent=2) + "\n")
@@ -154,9 +156,9 @@ def _share(s, v):
     return round(float((s >= v).mean()), 3) if len(s) else None
 
 
-def write_readme(out: Path, a, summary, teams, check, fps, n_frames) -> None:
-    rel = summary.filter(pl.col("reliable") & pl.col("team").is_not_null() & (pl.col("seconds") >= 30))
-    shown = summary.filter(pl.col("team").is_not_null() & (pl.col("seconds") >= 30))
+def write_readme(out: Path, a, summary, teams, check, fps, n_frames, min_seconds: float = 30.0) -> None:
+    rel = summary.filter(pl.col("reliable") & pl.col("team").is_not_null() & (pl.col("seconds") >= min_seconds))
+    shown = summary.filter(pl.col("team").is_not_null() & (pl.col("seconds") >= min_seconds))
     lines = [f"# Coach outputs: {a.name or a.run_dir.name}", "",
              f"Made by `scripts/coach_report.py` from `{a.run_dir}`.", "",
              "- `heatmaps.png`: where each team's outfield players spent their time.",
@@ -167,7 +169,7 @@ def write_readme(out: Path, a, summary, teams, check, fps, n_frames) -> None:
     for t, v in teams.items():
         lines.append(f"- Team {t}: {v['name']} shirts, defends the {v['defends']} goal (as seen from the camera).")
     lines += ["", "## Which numbers to trust", "",
-              f"{len(rel)} of {len(shown)} tracks on screen for 30 s or more pass all checks. A track is flagged when:",
+              f"{len(rel)} of {len(shown)} tracks on screen for {min_seconds:.0f} s or more pass all checks. A track is flagged when:",
               f"- it was on screen for less than {coach.MIN_COVERAGE:.0%} of the clip (the player is split over several IDs),",
               f"- its shirt colour says the other team for more than {1 - coach.MIN_TEAM_SHARE:.0%} of the time "
               "(the ID jumped to an opponent),",
