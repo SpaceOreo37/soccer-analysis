@@ -1115,3 +1115,78 @@ radar). Input sources: fixed stadium cameras and handheld video (the team doesn'
 
 **Not done / next:** a calibration tool for the team's own cameras (without one, new videos get
 no radar/heatmaps); radar coloured by team; a full-match timing on the PC (`--max-frames` off).
+
+## 2026-12-06 (evening): Pitch calibration tool (fixed cameras) + "PC asleep" message
+
+**Owner's decisions:** default backend set to **remote** (in the gitignored `configs/local.toml`);
+the web server is opened only for tests and closed afterwards (no idle resource use).
+
+**PC asleep / unreachable.** Before: an SSH failure while starting a job crashed the background
+thread, and the analysis stayed "submitting" forever; a sleeping PC showed raw SSH errors. Now
+`jobs.WorkerUnreachable` carries one plain message ("Can't reach the GPU PC. It's probably asleep
+or switched off... Wake it up... A job that had already started keeps running on the PC."):
+- home page: checks the PC when it loads (6 s timeout, cached 15 s) and shows the message with a
+  "Check again" button next to the remote option;
+- starting a remote analysis while it's unreachable is refused with that message (nothing half-started);
+- an analysis page whose PC goes away says "Waiting for the GPU PC..." and keeps checking; copying
+  results back is retried when the PC returns instead of failing the analysis.
+Tested without touching the PC by pointing a scratch config at a name that doesn't exist (instant
+failure) and at a reserved test address that never answers (timeout, like a sleeping PC).
+
+**Calibration tool** (`/calibrate` in the web app; `src/soccer_analysis/calibrate.py`,
+`landmarks.py`). Pick a video and a moment, enter the pitch size (outer size; the markings inside
+are full-size by the Laws of the Game), click known points (37: corners, halfway line, centre
+circle, penalty and goal areas, penalty spots and arcs, goal posts; numbered on a small pitch
+diagram) and, where there are no landmarks, any number of points along straight lines
+(touchlines, goal lines, halfway line, penalty-area lines). Zoom with the scroll wheel, drag to
+move, undo, edit a saved one later. After each click it fits and draws the pitch lines over the
+frame, so you can see whether they sit on the real lines. Saved to `data/calib/<name>.json`
+(gitignored, with the clicks) and offered on the home page; the PC gets a copy with each analysis.
+
+How the mapping is fitted (what I learned):
+- A plain **homography** (flat pitch, ideal lens) from clicks alone was up to ~16 m wrong on the
+  SoccerTrack panorama, along the near touchline where there are no landmarks to click: the
+  wide-angle lens bends lines, and a smooth correction (spline) can't guess the bend between
+  far-apart points.
+- So the tool **measures the lens from the clicks**: a camera model (position, angle, focal
+  length, centre, 2-3 lens-bending numbers; least squares from several starting guesses) in both of
+  OpenCV's lens models, standard (ordinary lenses) and fisheye (the stitched panoramas), keeping the
+  one that fits the clicks best in pixels. Points along a line become extra unknowns (where along
+  the line each one is). Then the existing homography + optional spline on the straightened points.
+- The **leave-one-out check** (leave one landmark out, predict it from the rest) is the accuracy
+  shown to the user, but it can't see errors *between* points: with many line points the plain
+  homography + spline looked best in it while being up to 15 m wrong. So the lens model is
+  preferred whenever it worked, and the check only decides spline or not.
+- Warnings only for clear outliers (> 4 m and > 3x the typical error; line points > 10 px and > 4x
+  typical): corners at the edge of the clicks are naturally predicted worse, and warning on them
+  was noise. Swapped landmarks show up at once (18-19 m).
+- Bug found by the test harness, not the tool: OpenCV's standard lens formula folds points far
+  outside the view back into the picture, so the simulated camera "saw" corners it couldn't.
+
+**Test vs SoccerTrack's own calibration** (`scripts/check_calibration_tool.py`; error = distance
+between where the two calibrations put the same image point, grid every 2.5 m; SoccerTrack's
+calibration is itself only ~0.1-3 m accurate):
+
+| Clicks | typical | 90% within | worst |
+|---|---|---|---|
+| **M7 frame, picked by eye** (16 landmarks; goal-area corners too blurry to place) | 1.68 m | 4.05 m | 6.81 m |
+| **M7 by eye, + 11 points along the touchlines/goal line** | **0.98 m** | **2.15 m** | **4.07 m** |
+| Dataset keypoints + 3 px random error, + lines (M7 / M2 / M9) | 1.49 / 1.25 / 1.44 m | 5.1 / 3.2 / 6.9 m | 8.1 / 5.0 / 14.3 m |
+| Simulated ordinary stadium camera (1920x1080, barrel lens), 3 px error | 0.41 m | 0.89 m | 1.79 m |
+
+On the M7 frame the tool's near touchline follows the painted line more closely than the
+dataset's own calibration (which wobbles by a few pixels there), so part of the ~1 m is the
+reference's error. The worst spots in the simulations are the far ends of the panorama, beyond the
+clicks. Advice in the tool: 8+ points spread over the whole visible pitch, plus points along the
+near touchline on wide-angle cameras. Fits take 1-7 s (more line points = slower).
+
+**End to end on the PC** (about 4 minutes of PC time, the owner was told first): the 30 s M7 clip,
+analysed through the web app with the hand-clicked calibration (copied to the PC automatically)
+instead of the dataset's: 137 s; 24 tracks, 21 shown, **19 reliable, same as with the dataset's
+calibration**; total distance of the 21 shown tracks 1,227 m vs 1,235 m (-0.6%); same teams.
+
+Also: pitch size from the calibration now reaches the coach plots, team sides and radar (default
+105 x 68 unchanged); own cameras have no outline file, so the metre pitch filter now runs from the
+calibration alone (`{"calib_only": true}`). Regression check: coach outputs for the 4-minute M7
+run are byte-identical before/after. Bug found: starting an analysis with an own calibration
+crashed (outline lookup assumed `configs/calib/`); fixed.

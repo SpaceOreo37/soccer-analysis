@@ -102,7 +102,9 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   pitch.py             pitch filter: drop people whose foot point is outside a pitch outline (fixed camera)
   appearance.py        shirt-colour histogram per person box (appearance.parquet), needs the video
   stitch.py            offline track stitching: re-join broken tracks + fill short gaps
-  calibration.py       pitch calibration: image pixels -> pitch metres (fisheye + homography + spline), fixed camera
+  calibration.py       pitch calibration: image pixels -> pitch metres (lens + homography + spline) and back (to_image), fixed camera
+  calibrate.py         calibration tool's fitting: clicked landmarks + points on lines -> calibration (lens model, checks)
+  landmarks.py         pitch landmarks, clickable lines and line drawing in metres, for any pitch size
   radar.py             radar view: top-down pitch video of positions in metres
   teams.py             team split from shirt colours (no labels): per track and per box (3 s window); keepers
   coach.py             coach numbers: team heatmaps, distance per track (1 s smoothing), reliability flags
@@ -110,12 +112,14 @@ src/soccer_analysis/   our own pipeline package (Apache-2.0, allowed-license dep
   settings.py          machine-specific settings from configs/local.toml (backend local|remote, device, [remote])
   jobs.py              background jobs with one interface: LocalBackend (this machine) / RemoteBackend (SSH worker)
   job_runner.py        runs one local background job (local twin of scripts/job_runner.ps1)
-  web/                 local web app: app.py (FastAPI API, 127.0.0.1 only) + static/ (index.html, analysis.html, app.js, app.css)
+  web/                 local web app: app.py (FastAPI API, 127.0.0.1 only) + static/ (index, analysis, calibrate pages; app.js, calibrate.js, app.css)
 configs/local.example.toml  template for configs/local.toml (gitignored: real host, paths, never_commit words)
 configs/pitch/         pitch outlines (JSON polygons, committed): soccertrack-v2/<seq>.json from the dataset's
                        keypoints (scripts/pitch_from_keypoints.py); soccertrack-v2-hand/ = hand-marked (2 clips)
 configs/ball-reference/  where each SoccerTrack 4-min clip starts in its half (for the reference ball track)
 configs/calib/         pitch calibrations (JSON: image<->metre points + lens), committed: soccertrack-v2/<seq>.json
+configs/calib-check/   hand-picked points on an M7 frame for scripts/check_calibration_tool.py
+data/calib/            own cameras' calibrations from the web app's tool (gitignored, like videos)
 baseline/              pyproject.toml + uv.lock for the separate YOLO baseline environment
 scripts/               runnable entry points
   run_pipeline.py      OUR pipeline on a video, stage by stage (main env)
@@ -123,6 +127,7 @@ scripts/               runnable entry points
   evaluate_mot.py      score the pipeline on MOT-labelled clips (SoccerTrack v2), on the GPU worker
   jobs.py              background jobs on the configured backend (local default, or --backend remote)
   web.py               start the local web app: http://127.0.0.1:8765
+  check_calibration_tool.py  calibration tool vs SoccerTrack's calibrations (hand + simulated clicks) and a simulated camera
   analyse_video.py     one video -> outputs/analyses/<name>/ (detect/colour/track; with a calibration also
                        coach outputs + radar); what the web app runs as a job, on either backend
   remote_job.py        background jobs on the GPU worker: start / status / fetch / list (survive disconnects);
@@ -318,16 +323,38 @@ take it. `scripts/remote_job.py` stays the remote-only CLI (adds `--wsl`, `--no-
 `uv run python scripts/web.py` → http://127.0.0.1:8765 (only reachable from this machine; Host
 header must be localhost; no accounts, no cloud).
 1. Choose a video (uploaded into `data/uploads/`, gitignored) or one already in `data/`.
-2. Pick a pitch calibration (`configs/calib/...`; auto-picked when the file name contains a clip
-   id like 128057). Without one, only an annotated video is made: radar/heatmaps/shape/distances
-   need pitch metres. A calibration tool for the team's own cameras is still to come.
-3. Pick the backend (local / remote worker), optionally "quick test: first N frames".
+2. Pick a pitch calibration: own cameras (`data/calib/`, made with the calibration tool below) or
+   SoccerTrack's (`configs/calib/...`; auto-picked when the file name contains a clip id like
+   128057). Without one, only an annotated video is made: radar/heatmaps/shape/distances need
+   pitch metres. Own cameras have no pitch outline file: people off the pitch are dropped with the
+   calibration alone (`--pitch-filter-args '{"calib_only": true}'`, track.py).
+3. Pick the backend (local / remote worker; the owner's default is remote, 2026-12-06),
+   optionally "quick test: first N frames". The home page checks whether the GPU PC is reachable;
+   if it's asleep/off it says so in plain words (`jobs.WorkerUnreachable`), refuses remote starts,
+   and an analysis page that loses the PC mid-job says so and keeps checking.
 The job is `scripts/analyse_video.py` on that backend; remote results (small files) are fetched
 back automatically when it finishes. Results page: radar video, team heatmaps, team shape,
 distance chart + per-track table with the reliability flags (hatched / ⚠ + reason). Records:
 `outputs/web/analyses/<name>.json`; results: `outputs/analyses/<name>/`. The fine-tuned detector
 is used when its weights exist on the machine running the job (else the pretrained one, noted).
 Tested 2026-12-06 on a 30 s M7 clip on the remote worker (125 s) and the 20 s clip locally.
+**Open the server only to test, then stop it** (owner, 2026-12-06: no idle resource use).
+
+**Calibration tool (`/calibrate`, fixed cameras; 2026-12-06):** show a frame of a video, click
+known pitch points (corners, penalty-area corners, halfway line, centre circle, goal area, posts;
+numbered on a mini pitch) and any number of points along straight lines (touchlines, goal lines,
+halfway line, penalty-area lines: useful where there are no landmarks). Scroll to zoom, drag to pan.
+It fits after each click (`calibrate.fit`): plain homography, or with 8+ landmarks a **lens model
+fitted from the clicks** (OpenCV standard or fisheye model, whichever fits the clicks best in
+pixels) + optional spline, chosen by leave-one-out error; draws the fitted pitch lines over the
+frame; flags clear outlier clicks. Saved to `data/calib/<name>.json` (+ `.jpg` frame; gitignored),
+re-editable (`/calibrate?edit=<name>`), with the clicks stored. Pitch size is an input (outer size;
+inner markings full-size); coach plots, team sides and the radar use the calibration's size.
+Remote jobs copy `data/` calibrations to the worker (`--calib`/`--pitch` under data/).
+Accuracy (`scripts/check_calibration_tool.py`, vs SoccerTrack's own calibration, itself ~0.1-3 m):
+hand clicks on M7 (16 landmarks + 11 line points) typical 0.98 m, worst 4.1 m; landmarks only
+1.7 m / 6.8 m; simulated ordinary stadium camera 0.4 m / 1.8 m. **Click points along the near
+touchline** on wide-angle cameras. Handheld/moving cameras: Phase 3.
 
 ## Remote GPU worker (Windows PC, RX 7900 XTX)
 - **Reach it:** `ssh <worker>` from the Mac (over Tailscale; the alias in `~/.ssh/config` holds
