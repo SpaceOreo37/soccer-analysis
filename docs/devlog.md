@@ -1300,3 +1300,50 @@ No real LLM tested (none installed; the owner's "no cloud accounts" rule stands)
 
 Also: `#t=SECONDS` links open the report at a moment; team metrics + report are now made by every
 calibrated analysis (step 2 of analyse_video.py).
+
+## 2026-12-10: Static demo site (M7, read-only, ready for Vercel)
+
+**Goal:** a page to show people what the project does, with no uploads, no processing, no backend and
+nothing that contacts the PC. Mac only; nothing deployed (the owner deploys it).
+
+**What it is:** `demo/` holds the page (index.html, demo.js, demo.css, vercel.json);
+`scripts/build_demo.py` adds the media and data into `outputs/demo-site/` (gitignored, because the
+pre-commit hook rightly blocks videos in git). The page shows:
+- the **camera clip** (first 29 s of M7, the only part of the video on the Mac; 1600 px wide,
+  H.264 CRF 32, no sound: 2.5 MB) next to the **radar** of the whole 4 minutes (690 px, 2.6 MB);
+- the **Team report**: the same 29 notes as the web app, built fresh from the team metrics and
+  re-checked on the labels (28 of 29 hold, same as 2026-12-07), with ▶ time buttons;
+- the **charts** (reduced to 256 colours: 0.77 MB → 0.30 MB for the overview), and an accuracy line;
+- **credits**: SoccerTrack v2 (Atom Scott et al.), CC BY 4.0 link, dataset/code/paper links,
+  citation, "public research match, not our team", what we changed, and "not endorsed".
+Total: 15 files, 5.9 MB; the build takes about 17 s.
+
+**How the time buttons work without a server:** the data is a script file (`data.js`), not fetched,
+so the page also works when opened straight from disk. The radar is the clock (it covers everything);
+the camera follows it while the moment is inside the clip and is dimmed after that, with a note.
+44 of the 50 buttons are after 0:29, so they play the radar only (marked "· radar").
+
+**Safety:** vercel.json sets a Content-Security-Policy that only allows the site's own files and
+blocks all network requests (`connect-src 'none'`), plus nosniff / no-referrer. The build script
+scans every text file for home-folder paths, the values in configs/local.toml, private IPs and
+emails, and deletes the output if it finds one. Tested by planting a fake home path and a real
+local value in a copy: both were caught.
+
+**Tests (headless Chrome, Mac):** served with the same headers as Vercel by a small test server that
+supports partial video requests, like Vercel does:
+- no security-policy violations, and all 8 charts load;
+- ▶ 0:05 put the radar at 5.48 s and the camera at 5.47 s;
+- ▶ 2:41 put the radar at 161.5 s, with "radar only";
+- a `#t=83` link opened at 83 s;
+- opening `index.html` as a file works the same.
+
+Python's built-in `http.server` can't serve parts of a file, so seeking breaks with it: the README
+says to double-click the file instead. The gstack browse tool was killed on start (exit 137), so I
+used last session's stdlib DevTools script again.
+
+**Deploy (owner, by hand):** `npx vercel deploy outputs/demo-site`, then `... --prod`. Steps are in
+`demo/README.md`. The Vercel CLI is Apache-2.0 (checked with npm); it's a tool on the owner's
+machine, not a project dependency.
+
+**Open:** with the full 4-minute M7 video (on the PC, about 330 MB) the camera could cover every
+button: about 20 MB at the same settings. Not done: it needs the PC, and the brief said small.

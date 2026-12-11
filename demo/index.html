@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Soccer analysis demo: team report on a public research match</title>
+  <meta name="description" content="Read-only demo of an open-source soccer analysis pipeline on SoccerTrack v2 test match M7 (CC BY 4.0).">
+  <link rel="stylesheet" href="demo.css">
+</head>
+<body>
+<header>
+  <h1>Soccer analysis: demo</h1>
+  <p class="lead">What our open-source pipeline gets from 4 minutes of a fixed-camera match: every player tracked
+    from above (radar), the team's shape measured every second, and plain-language coaching notes that link to the
+    moments that show them.</p>
+  <p class="credit-strip">Public research match: <strong>test match M7 of
+    <a href="https://huggingface.co/datasets/atomscott/soccertrack-v2" rel="noopener">SoccerTrack v2</a></strong>
+    (Atom Scott et al., <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener">CC BY 4.0</a>),
+    a university match released for research. Not our own team's footage.
+    <a href="#credits">Credits, license and changes</a></p>
+  <p class="small muted">Read-only: static files only. No uploads, no processing, nothing is sent anywhere.</p>
+</header>
+
+<section class="players" id="players" aria-label="Video and radar">
+  <div class="pgrid">
+    <figure>
+      <figcaption>Camera <span class="muted" id="cam-caption"></span></figcaption>
+      <video id="cam" src="clip.mp4" controls muted playsinline preload="metadata"></video>
+      <p class="small notice" id="cam-note" role="status"></p>
+    </figure>
+    <figure>
+      <figcaption>Radar: tracked players from above <span class="muted" id="radar-caption"></span></figcaption>
+      <video id="radar" src="radar.mp4" controls muted playsinline preload="metadata"></video>
+    </figure>
+  </div>
+  <p class="small" id="now" role="status">Click a ▶ time in a note to jump both views there (2 s before the moment).</p>
+</section>
+
+<main>
+  <noscript><p class="notice">The notes and time buttons need JavaScript. The videos work without it.</p></noscript>
+  <section class="card">
+    <h2>Team report</h2>
+    <p class="small muted">Each note says only what the measured numbers show, with the moments to watch. No player
+      IDs are used: every player's team comes from their shirt colour. Moments after <span class="clip-end">the end of
+      the camera clip</span> play on the radar only.</p>
+    <p class="small ok-note" id="truth"></p>
+    <div class="filters" id="filters" role="group" aria-label="Show notes for"></div>
+    <div id="notes"></div>
+  </section>
+
+  <section class="card">
+    <h2>Charts</h2>
+    <p class="small muted">The numbers behind the notes, over the whole 4 minutes. Thin dots: each second; thick line:
+      5-second average; dashed: the same number from the dataset's labelled player positions (a check).</p>
+    <a id="overview-link" href="charts/overview.png" target="_blank" rel="noopener">
+      <img id="overview" src="charts/overview.png" alt="Team metrics over time for both teams: position, defensive line, width, depth, compactness, gaps between lines">
+    </a>
+    <div class="chart-grid" id="charts"></div>
+  </section>
+
+  <section class="card">
+    <h2>How the notes are made</h2>
+    <ul class="small" id="how"></ul>
+  </section>
+
+  <section class="card" id="credits">
+    <h2>Credits, license and changes</h2>
+    <p><strong>Match video, player labels and pitch calibration:</strong> SoccerTrack v2, by Atom Scott et al.,
+      licensed under <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener">CC BY 4.0</a>.
+      Dataset: <a href="https://huggingface.co/datasets/atomscott/soccertrack-v2" rel="noopener">huggingface.co/datasets/atomscott/soccertrack-v2</a>
+      · Code: <a href="https://github.com/AtomScott/SoccerTrack-v2" rel="noopener">github.com/AtomScott/SoccerTrack-v2</a>
+      · Paper: <a href="https://arxiv.org/abs/2508.01802" rel="noopener">arXiv:2508.01802</a></p>
+    <blockquote class="small">Atom Scott et al. "SoccerTrack v2: A Full-Pitch Panoramic Video Dataset for Game
+      State Reconstruction and Ball Action Spotting." arXiv preprint arXiv:2508.01802, 2025.</blockquote>
+    <p><strong>A public research match:</strong> a university-level match filmed by a fixed panoramic camera and
+      released publicly for research. The dataset is pseudonymised (players have numbers, no names). It is not
+      footage of our own team.</p>
+    <p><strong>What we changed:</strong> the camera clip is the first <span id="clip-secs">29</span> seconds of the
+      4-minute test clip (sequence 128057), downscaled and re-encoded without sound. The radar, charts and notes are
+      our own analysis of the whole 4-minute clip: our detector (fine-tuned on SoccerTrack v2's <em>training</em>
+      matches; this test match was never trained on) and tracker, with positions mapped to metres using the dataset's
+      pitch calibration. The ✓/✗ checks compare our notes with the same numbers computed from the dataset's player
+      labels. The dataset's authors have not reviewed or endorsed this demo.</p>
+    <p class="small muted">Numbers on the radar are tracker IDs, not player identities (IDs can swap when players
+      cross). The team report doesn't use them.</p>
+    <p class="small muted">Our analysis code is open source (Apache-2.0).</p>
+  </section>
+</main>
+<script src="data.js"></script>
+<script src="demo.js"></script>
+</body>
+</html>

@@ -131,6 +131,7 @@ scripts/               runnable entry points
   jobs.py              background jobs on the configured backend (local default, or --backend remote)
   web.py               start the local web app: http://127.0.0.1:8765
   team_report.py       team_report.json/.md for an analysis folder; --truth checks notes, --llm rewords
+  build_demo.py        static read-only demo site (M7 Team report, clip + radar, charts) -> outputs/demo-site/
   team_metrics.py      team metrics charts (PNG) + CSV/JSON for one tracked run (Mac, seconds); --gt adds a label check
   check_calibration_tool.py  calibration tool vs SoccerTrack's calibrations (hand + simulated clicks) and a simulated camera
   analyse_video.py     one video -> outputs/analyses/<name>/ (detect/colour/track; with a calibration also
@@ -159,6 +160,7 @@ scripts/               runnable entry points
   run_baseline.py      run their soccer example headless (auto-switches to the baseline env), time it,
                        save H.264 video + timings
   trim_clip.sh         cut a short clip with ffmpeg (frame-accurate re-encode)
+demo/                  static demo page template (index.html, demo.js, demo.css, vercel.json) + README (deploy steps)
 docs/                  devlog.md, licensing.md, attributions.md (CC BY data credits), eval-results.md,
                        pitch-keypoints.md (research: AGPL-free pitch landmarks), ball-datasets.md (research)
 data/                  local inputs (gitignored), e.g. data/clips/2e57b9_0_20s.mp4, 2e57b9_0_4s.mp4
@@ -356,6 +358,14 @@ Made by analyse_video.py (step 2) for every calibrated analysis; old analyses ne
 `analyse_video.py --reuse-run DIR --register` makes a web analysis from an earlier tracked run
 (test: `M7-full-128057`, the 4-min M7 run; its video is only on the PC).
 **Open the server only to test, then stop it** (owner, 2026-12-06: no idle resource use).
+
+**Static demo site (2026-12-10, `demo/`):** a read-only page of the M7 Team report for showing
+people: 29 s compressed camera clip + full 4-min radar side by side (radar is the clock; the camera
+follows while the moment is in the clip, later moments are "radar only"), the charts, the notes
+with ▶ buttons and ✓/✗ label checks, SoccerTrack v2 credit (CC BY 4.0, link, paper, changes made).
+No backend, no requests (`connect-src 'none'`). `uv run python scripts/build_demo.py` builds
+`outputs/demo-site/` (~6 MB; media never in git) with a privacy scan. **Deploying is the owner's
+job** (Vercel CLI from that folder; steps in `demo/README.md`); never deploy it ourselves.
 
 **Calibration tool (`/calibrate`, fixed cameras; 2026-12-06):** show a frame of a video, click
 known pitch points (corners, penalty-area corners, halfway line, centre circle, goal area, posts;
